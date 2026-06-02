@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "common.h"
 #include "SurfaceGraphics.h"
 #include "plugins/VPXPlugin.h"
@@ -83,6 +85,13 @@ public:
    const std::vector<uint32_t>& GetDmdColoredPixels();
    const std::vector<uint8_t>& GetDmdPixels();
 
+   // Render the scene and publish a thread-safe snapshot of the source frame. Main thread only.
+   void RenderAndPublish();
+   // Thread-safe accessor for the last published source frame (RGB888 in all DMD modes) and the matching
+   // identify frame. Pointers are owned by this FlexDMD; { 0, nullptr, nullptr } until first render.
+   struct RenderSnapshot { unsigned int frameId; const void* frame; const uint8_t* idFrame; };
+   RenderSnapshot GetRenderSnapshot() const;
+
    void SetSegments(const std::vector<uint16_t>& segments);
 
    void LockRenderThread() { m_renderMutex.lock(); }
@@ -151,6 +160,11 @@ private:
       m_rgbaFrame.clear();
       m_lumFrame.clear();
       m_idFrame.clear();
+      for (int i = 0; i < 2; i++) // Published for the previous size / mode
+      {
+         m_pubFrame[i].clear();
+         m_pubIdFrame[i].clear();
+      }
    }
 
    VPXPluginAPI* m_vpxApi = nullptr;
@@ -175,6 +189,14 @@ private:
 
    std::vector<uint8_t> m_idFrame;
    bool m_idFrameDirty = true;
+
+   // Published source-format frame, double buffered so GetRenderSnapshot can be called from any
+   // thread (scoreview / dmdutil worker) while the main thread renders into the other buffer.
+   void PublishFrame();
+   std::vector<uint8_t> m_pubFrame[2];
+   std::vector<uint8_t> m_pubIdFrame[2];
+   unsigned int m_pubFrameId[2] = { 0, 0 };
+   std::atomic<int> m_pubIndex = 0;
 
    string m_szGameName;
    uint64_t m_lastRenderTick = 0;
