@@ -186,6 +186,7 @@ PropBool(Player, HDRAncillaryWindows, "HDR Ancillary Windows (experimental)"s,
    "Applied when the player is restarted (e.g. on next table launch)."s, false);
 
 PropBool(Player, ForceBloomOff, "Disable Bloom"s, "Disable postprocessed bloom filter (always disabled for HDR)"s, false);
+PropFloat(Player, BloomStrengthScale, "Bloom Strength"s, "Multiplier on the bloom strength set by the table author. Lower it when bloom washes out the playfield; 0 disables bloom entirely, 1.0 leaves the table as authored"s, 0.f, 2.f, 1.f);
 PropBool(Player, ForceMotionBlurOff, "Disable Motion Blur"s, "Disable ball motion blur.\nThis feature is BGFX only (and not supported in VR, stereo or headtracking)"s, false);
 PropBool(Player, ForceAnisotropicFiltering, "Force Anisotropic Filtering"s, "Force anisotropic filtering for better rendering quality/texture clarity at the cost of a bit of performance"s, true);
 PropBool(Player, CompressTextures, "Compress Textures"s, "Compress textures to GPU formats to reduce memory use (pre-processed on first load, cached afterwards). BGFX only"s, true);
