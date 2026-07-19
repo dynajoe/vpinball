@@ -256,7 +256,7 @@ bool StartupWizardModel::SetDisplayActive(int index, bool active)
 int StartupWizardModel::GetDisplayIndex(const string& displayId) const
 {
    for (int i = 0; i < (int)m_displays.size(); ++i)
-      if (m_displays[i].displayId == displayId)
+      if (Window::MatchesDisplaySpec(displayId, m_displays[i]))
          return i;
    return -1;
 }

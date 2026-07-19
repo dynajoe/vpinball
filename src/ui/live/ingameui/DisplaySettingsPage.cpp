@@ -385,7 +385,7 @@ void DisplaySettingsPage::BuildWindowPage()
       [this](const Settings& settings)
       {
          const string name = settings.GetWindow_Display(m_wndId);
-         auto it = std::ranges::find_if(m_displays, [&name](const Window::DisplayConfig& display) { return display.displayId == name; });
+         auto it = std::ranges::find_if(m_displays, [&name](const Window::DisplayConfig& display) { return Window::MatchesDisplaySpec(name, display); });
          const int storedDisplay = it == m_displays.end() ? 0 : (int)std::distance(m_displays.begin(), it);
          return storedDisplay;
       }, // Stored
