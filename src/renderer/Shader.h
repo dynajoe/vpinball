@@ -435,7 +435,11 @@ public:
    Shader(RenderDevice* renderDevice, const ShaderId id, const bool isStereo);
    ~Shader();
 
-   void Begin();
+   // Begin drawing, applying uniforms from 'commandState' (a render command's
+   // state snapshot) or from m_state when null. Passing the snapshot lets
+   // command execution apply uniforms directly from it, replacing what used to
+   // be a full ShaderState copy into m_state on every draw call.
+   void Begin(class ShaderState* commandState = nullptr);
    void End();
 
    bool HasError() const { return m_hasError; }
@@ -497,6 +501,7 @@ private:
    int m_uniformRevisionSlots[static_cast<unsigned int>(ShaderUniform::COUNT)]; // Compact revision slot of each cacheable uniform (-1 when unused/not cacheable)
    unsigned int m_uniformRevisionCount = 0;
 #endif
+   class ShaderState* m_activeState = nullptr; // State read by Begin/ApplyUniform: the command snapshot during pass execution, m_state otherwise
 
    void Load();
    void ApplyUniform(const ShaderUniform uniformName);
