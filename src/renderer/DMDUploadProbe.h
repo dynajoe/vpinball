@@ -125,6 +125,40 @@ namespace VPX::DMDProbe
    // records the render thread's identity for the @T attribution.
    inline void OnRenderFrameFlip()    { if (IsEnabled()) CountRenderFlip(); }
 
+   // --- Prepare-spike decomposition -------------------------------------
+   // The 2026-08-04 A/B left one open question: prep averages ~2.7ms but
+   // spikes to 8-15ms even at attract, and the section-level profiler cannot
+   // say WHAT inside PrepareFrame spiked. Stage stamps record the wall clock
+   // at each boundary inside PrepareFrame (logic thread only — plain array,
+   // no atomics); OnLogicFrame, which runs at the start of the NEXT prepare,
+   // turns the finished frame's stamps into one "DMDPROBE SPIKE" line when
+   // that frame crossed the threshold. Cost when disabled: one relaxed bool
+   // load per boundary, 12 per frame.
+   enum PrepStage : int
+   {
+      PREP_START = 0,   // PrepareFrame, after entering the profiler section
+      PREP_BROADCAST,   // after BroadcastVPXMsg(onPrepareFrame) — plugin work (headtracking, ...)
+      PREP_ANIM,        // after the UpdateAnimation loop over all parts
+      PREP_TIMERS,      // after FireTimers(-1) + plunger output
+      PREP_GAMELOGIC,   // after the extra UpdateGameLogic sync (BGFX)
+      PREP_RF_ENTER,    // Renderer::RenderFrame entry
+      PREP_RF_STATIC,   // after static prepass / MSAA background branch
+      PREP_RF_DYN,      // after RenderDynamics (the per-part build loop)
+      PREP_RF_UILOGIC,  // after LiveUI Render3D + mid-frame UpdateGameLogic
+      PREP_RF_ANC,      // after SSR/AO/bloom + the three ancillary windows
+      PREP_RF_END,      // end of RenderFrame (tonemap/AA/sharpen/stereo/UI)
+      PREP_END,         // PrepareFrame, before leaving the profiler section
+      PREP_STAGE_COUNT
+   };
+   void StampPrepStage(int stage);
+   inline void OnPrepStage(int stage) { if (IsEnabled()) StampPrepStage(stage); }
+
+   // GPU frame duration (µs) sampled once per flip on the render thread from
+   // bgfx::getStats — answers "does the GPU ever run out of budget" without
+   // any per-draw cost.
+   void RecordGpuFrame(uint64_t gpuUs);
+   inline void OnGpuFrame(uint64_t gpuUs) { if (IsEnabled()) RecordGpuFrame(gpuUs); }
+
    // Once per logic frame (Player::PrepareFrame, right after the profiler's
    // NewFrame so logicFrameUs is the just-completed frame). srcFrameId is the
    // default display's frameId from the caller's poll; renderProfiler is read

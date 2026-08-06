@@ -190,6 +190,37 @@ namespace
    uint32_t s_lastRenderFlips = 0;
 }
 
+// Prepare-stage stamps: written during PrepareFrame and read at the start of
+// the NEXT PrepareFrame — logic thread only, so a plain array is correct.
+static uint64_t s_prepStamps[PREP_STAGE_COUNT] = {};
+
+void StampPrepStage(const int stage)
+{
+   if (0 <= stage && stage < PREP_STAGE_COUNT)
+      s_prepStamps[stage] = usec();
+}
+
+// GPU frame time (µs), fed once per flip from the render thread.
+static std::atomic<uint64_t> s_gpuFrameUsLast { 0 };
+static std::atomic<uint64_t> s_gpuFrameUsSum { 0 };
+static std::atomic<uint32_t> s_gpuFrameCount { 0 };
+static std::atomic<uint32_t> s_gpuFrameUsMax { 0 };
+
+void RecordGpuFrame(const uint64_t gpuUs)
+{
+   s_gpuFrameUsLast.store(gpuUs, std::memory_order_relaxed);
+   s_gpuFrameUsSum.fetch_add(gpuUs, std::memory_order_relaxed);
+   s_gpuFrameCount.fetch_add(1, std::memory_order_relaxed);
+   const uint32_t v = gpuUs > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(gpuUs);
+   uint32_t cur = s_gpuFrameUsMax.load(std::memory_order_relaxed);
+   while (v > cur && !s_gpuFrameUsMax.compare_exchange_weak(cur, v, std::memory_order_relaxed)) { }
+}
+
+// Spike accounting (logic thread only). Dumps are capped per 1s window so a
+// pathological table cannot flood the log; the PERF line carries the count.
+static uint32_t s_spikeCount = 0;
+static uint32_t s_spikeDumped = 0;
+
 void OnLogicFrame(const bool srcPresent, const unsigned int srcFrameId, const unsigned int logicFrameUs, const FrameProfiler* const renderProfiler)
 {
    // Per-frame counter deltas. Ingest is fed from this same thread for the
@@ -238,6 +269,44 @@ void OnLogicFrame(const bool srcPresent, const unsigned int srcFrameId, const un
       s_win.quietFrameUsSum += logicFrameUs;
       if (logicFrameUs > s_win.quietFrameUsMax)
          s_win.quietFrameUsMax = logicFrameUs;
+   }
+
+   // Spike dump: decompose the just-finished frame when it blew the budget.
+   // PROFILE_FRAME includes the pacing sleep (a healthy 120Hz frame totals
+   // ~8.34ms every time), so the trigger must be BUSY time: total minus
+   // sleep > 6ms, or the prepare section alone > 4ms — at 120Hz either risks
+   // a missed vsync once render submit stacks on top (prepare and submit
+   // serialize on m_frameMutex).
+   if (g_pplayer != nullptr)
+   {
+      const unsigned int prepUs = g_pplayer->m_logicProfiler.GetPrev(FrameProfiler::PROFILE_PREPARE_FRAME);
+      const unsigned int sleepUs = g_pplayer->m_logicProfiler.GetPrev(FrameProfiler::PROFILE_SLEEP);
+      const unsigned int busyUs = logicFrameUs > sleepUs ? logicFrameUs - sleepUs : 0u;
+      if (busyUs > 6000u || prepUs > 4000u)
+      {
+         s_spikeCount++;
+         if (s_spikeDumped < 6)
+         {
+            s_spikeDumped++;
+            const uint64_t* const t = s_prepStamps;
+            const auto seg = [t](const int a, const int b) -> double { return (t[b] > t[a]) ? static_cast<double>(t[b] - t[a]) * 1e-3 : 0.; };
+            const unsigned int physUs = g_pplayer->m_logicProfiler.GetPrev(FrameProfiler::PROFILE_PHYSICS);
+            const unsigned int scriptUs = g_pplayer->m_logicProfiler.GetPrev(FrameProfiler::PROFILE_SCRIPT);
+            char spikeLine[512];
+            snprintf(spikeLine, sizeof(spikeLine),
+               "DMDPROBE SPIKE busy=%.2f prep=%.2f phys=%.2f script=%.2f | "
+               "bcast=%.2f anim=%.2f timers=%.2f logic=%.2f setup=%.2f dyn=%.2f uilogic=%.2f postanc=%.2f tonemap=%.2f tail=%.2f | "
+               "ingest=%u gpu=%.2f",
+               static_cast<double>(busyUs) * 1e-3, static_cast<double>(prepUs) * 1e-3,
+               static_cast<double>(physUs) * 1e-3, static_cast<double>(scriptUs) * 1e-3,
+               seg(PREP_START, PREP_BROADCAST), seg(PREP_BROADCAST, PREP_ANIM), seg(PREP_ANIM, PREP_TIMERS),
+               seg(PREP_TIMERS, PREP_GAMELOGIC), seg(PREP_GAMELOGIC, PREP_RF_STATIC), seg(PREP_RF_STATIC, PREP_RF_DYN),
+               seg(PREP_RF_DYN, PREP_RF_UILOGIC), seg(PREP_RF_UILOGIC, PREP_RF_ANC), seg(PREP_RF_ANC, PREP_RF_END),
+               seg(PREP_RF_END, PREP_END),
+               ingestDelta, static_cast<double>(s_gpuFrameUsLast.load(std::memory_order_relaxed)) * 1e-3);
+            PLOGI << spikeLine;
+         }
+      }
    }
 
    if (s_win.frameUsSum < 1000000ull)
@@ -363,25 +432,34 @@ void OnLogicFrame(const bool srcPresent, const unsigned int srcFrameId, const un
    {
       const RenderDevice* const rd = g_pplayer->m_renderer->m_renderDevice;
       const FrameProfiler& lp = g_pplayer->m_logicProfiler;
-      char perfLine[512];
+      const uint32_t gpuN = s_gpuFrameCount.exchange(0, std::memory_order_relaxed);
+      const uint64_t gpuSum = s_gpuFrameUsSum.exchange(0, std::memory_order_relaxed);
+      const uint32_t gpuMax = s_gpuFrameUsMax.exchange(0, std::memory_order_relaxed);
+      char perfLine[640];
       snprintf(perfLine, sizeof(perfLine),
-         "DMDPROBE PERF draws=%u uni=%u st=%u tech=%u | logic ms: prep %.2f/%.2f phys %.2f script %.2f misc %.2f sleep %.2f | "
-         "render ms: sub %.2f/%.2f flip %.2f waitsc %.2f sleep %.2f",
+         "DMDPROBE PERF draws=%u uni=%u st=%u tech=%u | logic ms: prep %.2f/%.2f phys %.2f/%.2f script %.2f/%.2f misc %.2f sleep %.2f | "
+         "render ms: sub %.2f/%.2f flip %.2f waitsc %.2f sleep %.2f | gpu %.2f/%.2f | spikes=%u",
          rd->Perf_GetNumDrawCalls(), rd->Perf_GetNumParameterChanges(), rd->Perf_GetNumStateChanges(), rd->Perf_GetNumTechniqueChanges(),
          static_cast<double>(lp.GetSlidingAvg(FrameProfiler::PROFILE_PREPARE_FRAME)) * 1e-3,
          static_cast<double>(lp.GetSlidingMax(FrameProfiler::PROFILE_PREPARE_FRAME)) * 1e-3,
          static_cast<double>(lp.GetSlidingAvg(FrameProfiler::PROFILE_PHYSICS)) * 1e-3,
+         static_cast<double>(lp.GetSlidingMax(FrameProfiler::PROFILE_PHYSICS)) * 1e-3,
          static_cast<double>(lp.GetSlidingAvg(FrameProfiler::PROFILE_SCRIPT)) * 1e-3,
+         static_cast<double>(lp.GetSlidingMax(FrameProfiler::PROFILE_SCRIPT)) * 1e-3,
          static_cast<double>(lp.GetSlidingAvg(FrameProfiler::PROFILE_MISC)) * 1e-3,
          static_cast<double>(lp.GetSlidingAvg(FrameProfiler::PROFILE_SLEEP)) * 1e-3,
          static_cast<double>(renderProfiler->GetSlidingAvg(FrameProfiler::PROFILE_RENDER_SUBMIT)) * 1e-3,
          static_cast<double>(renderProfiler->GetSlidingMax(FrameProfiler::PROFILE_RENDER_SUBMIT)) * 1e-3,
          static_cast<double>(renderProfiler->GetSlidingAvg(FrameProfiler::PROFILE_RENDER_FLIP)) * 1e-3,
          static_cast<double>(renderProfiler->GetSlidingAvg(FrameProfiler::PROFILE_RENDER_WAIT_SC)) * 1e-3,
-         static_cast<double>(renderProfiler->GetSlidingAvg(FrameProfiler::PROFILE_RENDER_SLEEP)) * 1e-3);
+         static_cast<double>(renderProfiler->GetSlidingAvg(FrameProfiler::PROFILE_RENDER_SLEEP)) * 1e-3,
+         gpuN ? static_cast<double>(gpuSum) / gpuN * 1e-3 : 0., static_cast<double>(gpuMax) * 1e-3,
+         s_spikeCount);
       PLOGI << perfLine;
    }
 
+   s_spikeCount = 0;
+   s_spikeDumped = 0;
    s_win = Window {};
 }
 

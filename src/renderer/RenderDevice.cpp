@@ -2254,6 +2254,17 @@ void RenderDevice::Flip()
    // per rendered frame" from logic frames would assume the 1:1 logic/render
    // pacing the probe exists to verify. See DMDUploadProbe.h.
    VPX::DMDProbe::OnRenderFrameFlip();
+   #if defined(ENABLE_BGFX)
+   // GPU frame duration for the probe's PERF/SPIKE lines: answers "does the
+   // GPU ever run out of budget" without any per-draw instrumentation.
+   if (VPX::DMDProbe::IsEnabled())
+   {
+      const bgfx::Stats* const stats = bgfx::getStats();
+      const int64_t gpuTicks = stats->gpuTimeEnd - stats->gpuTimeBegin;
+      if (stats->gpuTimerFreq > 0 && gpuTicks > 0)
+         VPX::DMDProbe::OnGpuFrame(static_cast<uint64_t>(gpuTicks) * 1000000ull / static_cast<uint64_t>(stats->gpuTimerFreq));
+   }
+   #endif
 
    // Schedule frame presentation (non blocking call, simply queueing the present command in the driver's render queue with a schedule for execution)
    #if defined(ENABLE_BGFX)

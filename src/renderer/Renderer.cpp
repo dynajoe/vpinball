@@ -17,6 +17,7 @@
 #include "renderer/Shader.h"
 #include "renderer/RenderCommand.h"
 #include "renderer/RenderDevice.h"
+#include "renderer/DMDUploadProbe.h" // prepare-spike stage stamps (RenderFrame boundaries)
 #include "renderer/VRDevice.h"
 #include "renderer/trace.h"
 #include "ui/live/LiveUI.h"
@@ -2875,6 +2876,7 @@ RenderTarget* Renderer::ApplyStereo(RenderTarget* renderedRT, RenderTarget* outp
 
 void Renderer::RenderFrame()
 {
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_RF_ENTER);
    // Keep previous render as a reflection probe for ball reflection and for hires motion blur
    SwapBackBufferRenderTargets();
 
@@ -2975,14 +2977,17 @@ void Renderer::RenderFrame()
       m_renderDevice->BlitRenderTarget(m_staticPrepassRT, GetMSAABackBufferTexture());
    }
 
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_RF_STATIC);
    m_renderDevice->m_noMovingBalls = true;
 
    RenderDynamics();
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_RF_DYN);
 
    g_pplayer->m_liveUI->Render3D();
 
    // Keep latency low by proceeding input, ... (as next passes are not affected by the game logic)
    g_pplayer->UpdateGameLogic();
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_RF_UILOGIC);
 
    // Resolve MSAA buffer to a normal one (noop if not using MSAA), allowing sampling it for postprocessing
    if (GetMSAABackBufferTexture() != GetBackBufferTexture())
@@ -3015,6 +3020,7 @@ void Renderer::RenderFrame()
    RenderAncillaryWindow(VPXWindowId::VPXWINDOW_Backglass, g_pplayer->m_backglassOutput, renderedRT, g_pplayer->m_ancillaryWndRenderers[VPXWindowId::VPXWINDOW_Backglass]);
    RenderAncillaryWindow(VPXWindowId::VPXWINDOW_ScoreView, g_pplayer->m_scoreViewOutput, renderedRT, g_pplayer->m_ancillaryWndRenderers[VPXWindowId::VPXWINDOW_ScoreView]);
    RenderAncillaryWindow(VPXWindowId::VPXWINDOW_Topper, g_pplayer->m_topperOutput, renderedRT, g_pplayer->m_ancillaryWndRenderers[VPXWindowId::VPXWINDOW_Topper]);
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_RF_ANC);
 
    const bool hasAntialiasPass = m_FXAA != Disabled;
    const bool hasSharpenPass = m_sharpen != 0;
@@ -3066,6 +3072,7 @@ void Renderer::RenderFrame()
 
    if (g_pplayer->GetProfilingMode() == PF_ENABLED)
       m_gpu_profiler.Timestamp(GTS_PostProcess);
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_RF_END);
 }
 
 

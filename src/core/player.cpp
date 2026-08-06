@@ -2133,12 +2133,14 @@ void Player::PrepareFrame()
    }
 
    m_logicProfiler.EnterProfileSection(FrameProfiler::PROFILE_PREPARE_FRAME);
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_START);
 
    m_overall_frames++; // This causes the next VPinMAME <-> VPX sync to update light status which can be heavy since it needs to perform PWM integration of all lights
    m_lastKnownGoodCounter++;
    m_startFrameTick = usec();
 
    m_pluginAPI.BroadcastVPXMsg(m_onPrepareFrameMsgId, nullptr);
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_BROADCAST);
 
    // Update visually animated parts (e.g. primitives, reels, gates, lights, bumper-skirts, hittargets, etc)
    if (IsPlaying())
@@ -2150,12 +2152,14 @@ void Player::PrepareFrame()
             if (auto ph = editable->GetIRenderable(); ph)
                ph->UpdateAnimation(diff_time_msec);
    }
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_ANIM);
 
    // New Frame event
    FireTimers(-1);
 
    // Check if we should turn animate the plunger light.
    ushock_output_set(HID_OUTPUT_PLUNGER, ((m_time_msec - m_LastPlungerHit) < 512) && ((m_time_msec & 512) > 0));
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_TIMERS);
 
    #if defined(ENABLE_DX9)
    // Kill the profiler so that it does not affect performance
@@ -2169,6 +2173,7 @@ void Player::PrepareFrame()
    // Since the script can be somewhat lengthy, we do an additional sync here
    UpdateGameLogic();
    #endif
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_GAMELOGIC);
 
    #ifdef MSVC_CONCURRENCY_VIEWER
    delete tagSpan;
@@ -2183,6 +2188,7 @@ void Player::PrepareFrame()
 
    m_physics->ResetPerFrameStats();
 
+   VPX::DMDProbe::OnPrepStage(VPX::DMDProbe::PREP_END);
    m_logicProfiler.ExitProfileSection();
 
    #ifdef MSVC_CONCURRENCY_VIEWER
