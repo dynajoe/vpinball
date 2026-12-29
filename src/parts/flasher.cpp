@@ -3,6 +3,8 @@
 #include "core/stdafx.h"
 #include "flasher.h"
 
+#include <charconv>
+
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
 #include "math/matrix.h"
@@ -724,6 +726,7 @@ STDMETHODIMP Flasher::put_VideoCapHeight(LONG cHeight)
 
 void Flasher::ResetVideoCap()
 {
+   m_videoCapPupScreen = -1;
    m_isVideoCap = false;
    if (m_videoCapTex)
    {
@@ -737,6 +740,25 @@ void Flasher::ResetVideoCap()
 // if PASSED a blank title then we treat this as STOP capture and free resources.
 STDMETHODIMP Flasher::put_VideoCapUpdate(BSTR cWinTitle)
 {
+   // PinUp Player names its windows 'PUPSCREENn'. The PUP plugin has no such windows, so ask it to draw the screen on the
+   // flasher instead: this needs no capture, and works on all platforms
+   if (g_pplayer && m_videoCapWidth > 0 && m_videoCapHeight > 0 && cWinTitle != nullptr)
+   {
+      const string title = MakeString(cWinTitle);
+      constexpr std::string_view prefix = "PUPSCREEN"sv;
+      int screenNum = -1;
+      if (title.starts_with(prefix)
+         && std::from_chars(title.data() + prefix.length(), title.data() + title.length(), screenNum).ptr == title.data() + title.length()
+         && screenNum >= 0 && g_pplayer->RenderPupScreen(screenNum, nullptr, 0.f))
+      {
+         if (m_isVideoCap)
+            ResetVideoCap();
+         m_videoCapPupScreen = screenNum;
+         return S_OK;
+      }
+   }
+   m_videoCapPupScreen = -1;
+
 #ifdef VPX_HAS_WIN32_SDK
    static bool warned = false; // one deprecation notice per session is enough
    if (!warned)
@@ -1090,8 +1112,12 @@ void Flasher::Render(const unsigned int renderMask)
 
    const Vertex3Ds pos(center.x, center.y, m_d.m_height);
 
+   // A PinUp Player screen 'captured' by script is drawn by the PUP plugin, like an ancillary window
+   const bool isPupScreen = m_d.m_renderMode == FlasherData::FLASHER && m_videoCapPupScreen >= 0;
+   const FlasherData::RenderMode drawMode = isPupScreen ? FlasherData::EXT_RENDER : m_d.m_renderMode;
+
    if (m_desktopBackdrop)
-      m_renderer->UpdateDesktopBackdropShaderMatrix(m_d.m_renderMode == FlasherData::EXT_RENDER, false, true);
+      m_renderer->UpdateDesktopBackdropShaderMatrix(drawMode == FlasherData::EXT_RENDER, false, true);
 
    if (isUIPass)
    {
@@ -1156,7 +1182,7 @@ void Flasher::Render(const unsigned int renderMask)
       return 0.f;
    };
 
-   switch (m_d.m_renderMode)
+   switch (drawMode)
    {
       case FlasherData::FLASHER:
       {
@@ -1319,13 +1345,16 @@ void Flasher::Render(const unsigned int renderMask)
          // DMD and Display modes. In 3D (e.g. the implicit VR backglass), the depth test and the regular sorting apply
          const float depthBias = m_desktopBackdrop ? m_d.m_depthBias - kOverlayDepthShift : m_d.m_depthBias;
          m_renderer->m_renderDevice->SetRenderState(RenderState::ALPHABLENDENABLE, RenderState::RS_FALSE);
-         // Draw a solid black background using the common flasher mesh and transform
-         m_renderer->m_renderDevice->SetRenderState(RenderState::ZWRITEENABLE, depthWrite);
-         m_renderer->m_renderDevice->m_basicShader->SetTechnique(ShaderTechnique::unshaded_without_texture);
-         m_renderer->m_renderDevice->m_basicShader->SetVector(ShaderUniform::staticColor_Alpha, 0.f, 0.f, 0.f, 1.f);
-         m_renderer->m_renderDevice->DrawMesh(
-            m_renderer->m_renderDevice->m_basicShader, true, pos, depthBias, m_meshBuffer, RenderDevice::TRIANGLELIST, 0, m_numPolys * 3);
-         m_renderer->m_renderDevice->m_basicShader->SetVector(ShaderUniform::staticColor_Alpha, 1.f, 1.f, 1.f, 1.f);
+         // Draw a solid black background using the common flasher mesh and transform (not for a PUP screen, which leaves the playfield visible when it is idle)
+         if (!isPupScreen)
+         {
+            m_renderer->m_renderDevice->SetRenderState(RenderState::ZWRITEENABLE, depthWrite);
+            m_renderer->m_renderDevice->m_basicShader->SetTechnique(ShaderTechnique::unshaded_without_texture);
+            m_renderer->m_renderDevice->m_basicShader->SetVector(ShaderUniform::staticColor_Alpha, 0.f, 0.f, 0.f, 1.f);
+            m_renderer->m_renderDevice->DrawMesh(
+               m_renderer->m_renderDevice->m_basicShader, true, pos, depthBias, m_meshBuffer, RenderDevice::TRIANGLELIST, 0, m_numPolys * 3);
+            m_renderer->m_renderDevice->m_basicShader->SetVector(ShaderUniform::staticColor_Alpha, 1.f, 1.f, 1.f, 1.f);
+         }
          // Vertices are emitted in (0,0) -> (1,1). We must scale & rotate around center then translate to fit flasher's position
          Matrix3D transform;
          VPXRenderContext2D *context;
@@ -1362,6 +1391,13 @@ void Flasher::Render(const unsigned int renderMask)
             context = &m_renderer->GetAncillaryRenderContext(static_cast<VPXWindowId>(wndId), width, height, m_desktopBackdrop, true, displayOutput, depthBias - pos.z, transform);
             context->outWidth = width;
             context->outHeight = height;
+         }
+         if (isPupScreen)
+         {
+            context->srcWidth = static_cast<float>(m_videoCapWidth);
+            context->srcHeight = static_cast<float>(m_videoCapHeight);
+            g_pplayer->RenderPupScreen(m_videoCapPupScreen, context, clamp(color.w, 0.f, 1.f));
+            break;
          }
          for (auto &renderer : g_pplayer->m_ancillaryWndRenderers[wndId])
             if (renderer.Render(context, renderer.context))

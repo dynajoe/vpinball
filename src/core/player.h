@@ -370,6 +370,7 @@ public:
    std::unique_ptr<Renderer> m_renderer;
    VRDevice *m_vrDevice = nullptr;
    vector<AncillaryRendererDef> m_ancillaryWndRenderers[VPXWindowId::VPXWINDOW_Topper + 1];
+   bool RenderPupScreen(int screenNum, VPXRenderContext2D* renderCtx, float alpha) const; // Draws one PinUp Player screen (or only checks that it exists if there is no context), returns whether a plugin owns it
    int GetAncillaryRendererPriority(VPXWindowId window, const string& id) const;
    void SetAncillaryRendererPriority(VPXWindowId window, const string& id, int priority);
 
@@ -383,7 +384,7 @@ private:
    void FinishFrame();
 
    static void OnAuxRendererChanged(const unsigned int msgId, void *userData, void *msgData);
-   unsigned int m_getAuxRendererId = 0, m_onAuxRendererChgId = 0;
+   unsigned int m_getAuxRendererId = 0, m_onAuxRendererChgId = 0, m_renderPupScreenMsgId = 0;
    // Live (unsaved) renderer priorities, seeded from settings when renderers are collected
    std::map<string, int, std::less<>> m_ancillaryWndRendererPriorities[VPXWindowId::VPXWINDOW_Topper + 1];
 

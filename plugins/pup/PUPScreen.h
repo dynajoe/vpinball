@@ -164,6 +164,7 @@ public:
    bool IsMainPlaying() const;
 
    void Render(VPXRenderContext2D* const ctx, int pass);
+   void RenderEmbedded(VPXRenderContext2D* const ctx, float alpha); // Draw on a playfield flasher, filling the context (videos and images, no labels)
 
    static const string& ToString(Mode mode);
 
@@ -217,6 +218,7 @@ private:
    int m_defaultPagenum = 0;
    uint64_t m_pageExpiry = 0;
    uint64_t m_imageExpiry = 0;
+   uint64_t m_embeddedTicks = 0; // Last time this screen was drawn on a playfield flasher
    PUPScreen* m_pParent = nullptr;
    vector<std::shared_ptr<PUPScreen>> m_children;
    const std::thread::id m_apiThread;

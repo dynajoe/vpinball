@@ -64,6 +64,7 @@ PUPManager::PUPManager(const MsgPluginAPI* msgApi, uint32_t endpointId, const Pa
    , m_getVpxApiId(m_msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_MSG_GET_API))
    , m_getAuxRendererId(m_msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_MSG_GET_AUX_RENDERER))
    , m_onAuxRendererChgId(m_msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_AUX_RENDERER_CHG))
+   , m_renderPupScreenId(m_msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_MSG_RENDER_PUP_SCREEN))
    , m_getAudioSrcId(m_msgApi->GetMsgID(CTLPI_NAMESPACE, CTLPI_AUDIO_GET_SRC_MSG))
    , m_onAudioSrcChangedId(m_msgApi->GetMsgID(CTLPI_NAMESPACE, CTLPI_AUDIO_ON_SRC_CHG_MSG))
    , m_audioSrcDef({ .id = { endpointId, 0 }, .overrideId = { 0, 0 }, .name = "PinUp Player", .desc = "PinUp Player audio stream", .target = CTLPI_AUDIO_TARGET_BACKGLASS })
@@ -89,6 +90,8 @@ PUPManager::PUPManager(const MsgPluginAPI* msgApi, uint32_t endpointId, const Pa
    m_msgApi->SubscribeMsg(m_endpointId, m_getAuxRendererId, OnGetRenderer, this);
    m_msgApi->BroadcastMsg(m_endpointId, m_onAuxRendererChgId, nullptr);
 
+   m_msgApi->SubscribeMsg(m_endpointId, m_renderPupScreenId, OnRenderPupScreen, this);
+
    m_msgApi->BroadcastMsg(m_endpointId, m_getVpxApiId, &m_vpxApi);
 }
 
@@ -105,6 +108,9 @@ PUPManager::~PUPManager()
    m_msgApi->BroadcastMsg(m_endpointId, m_onAuxRendererChgId, nullptr);
    m_msgApi->ReleaseMsgID(m_getAuxRendererId);
    m_msgApi->ReleaseMsgID(m_onAuxRendererChgId);
+
+   m_msgApi->UnsubscribeMsg(m_renderPupScreenId, OnRenderPupScreen, this);
+   m_msgApi->ReleaseMsgID(m_renderPupScreenId);
 
    m_msgApi->ReleaseMsgID(m_getVpxApiId);
 
@@ -1654,6 +1660,18 @@ void PUPManager::OnGetRenderer(const unsigned int eventId, void* context, void* 
       }
       msg->count++;
    }
+}
+
+void PUPManager::OnRenderPupScreen(const unsigned int eventId, void* context, void* msgData)
+{
+   auto me = static_cast<PUPManager*>(context);
+   auto msg = static_cast<RenderPupScreenMsg*>(msgData);
+   const std::shared_ptr<PUPScreen> screen = me->GetScreen(msg->screenNum);
+   if (screen == nullptr || msg->handled)
+      return;
+   msg->handled = 1;
+   if (msg->renderCtx)
+      screen->RenderEmbedded(msg->renderCtx, msg->alpha);
 }
 
 void PUPManager::OnGetAudioSrc(const unsigned int eventId, void* context, void* msgData)

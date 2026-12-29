@@ -441,6 +441,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
 
    m_getAuxRendererId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_MSG_GET_AUX_RENDERER);
    m_onAuxRendererChgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_AUX_RENDERER_CHG);
+   m_renderPupScreenMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_MSG_RENDER_PUP_SCREEN);
    msgApi->SubscribeMsg(m_pluginAPI.GetVPXEndPointId(), m_onAuxRendererChgId, OnAuxRendererChanged, this);
    OnAuxRendererChanged(m_onAuxRendererChgId, this, nullptr);
 
@@ -1215,6 +1216,7 @@ Player::~Player()
    msgApi->UnsubscribeMsg(m_onAuxRendererChgId, OnAuxRendererChanged, this);
    msgApi->ReleaseMsgID(m_getAuxRendererId);
    msgApi->ReleaseMsgID(m_onAuxRendererChgId);
+   msgApi->ReleaseMsgID(m_renderPupScreenMsgId);
 
    m_pluginManager.UnloadPlugins();
 
@@ -2300,6 +2302,13 @@ void Player::OnAuxRendererChanged(const unsigned int msgId, void* userData, void
       std::erase_if(me->m_ancillaryWndRenderers[window],
          [&priorities](const AncillaryRendererDef &a) { return priorities[a.id] < 0; });
    }
+}
+
+bool Player::RenderPupScreen(int screenNum, VPXRenderContext2D* renderCtx, float alpha) const
+{
+   RenderPupScreenMsg msg { screenNum, renderCtx, alpha, 0 };
+   m_pluginAPI.BroadcastVPXMsg(m_renderPupScreenMsgId, &msg);
+   return msg.handled != 0;
 }
 
 int Player::GetAncillaryRendererPriority(VPXWindowId window, const string& id) const
