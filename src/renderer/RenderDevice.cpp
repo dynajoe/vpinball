@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "core/stdafx.h"
+#include <atomic>
 #include "renderer/Renderer.h"
 
 #include "math/matrix.h"
@@ -819,6 +820,11 @@ static int PerfProbePeriod()
    return period;
 }
 
+// VPX_PROBE_CYCLE=1: every probe window switches to the next mode, so that they are compared within one and the same game:
+// 0 = normal, 1 = no refraction probes, 2 = no additive (light) meshes, 3 = no additive mesh below 1% strength
+std::atomic<int> g_probeMode { 0 };
+std::atomic<uint32_t> g_probeAdd[4] {}; // Additive meshes drawn: below 0.1%, below 1%, below 10%, the others
+
 // BGFX only keeps view names in debug builds, so the probe keeps its own id -> name table,
 // filled as each pass is executed. Ids are handed out in pass order every frame, so in a
 // steady scene an id means the same pass from one frame to the next (GPU times arrive a
@@ -883,6 +889,11 @@ static void PerfProbeOnFrame(const bgfx::Stats* const stats)
    fprintf(stderr, "PERFPROBE: frames %llu in %.2fs (%.2f fps) | gpuFrame %.3f ms | bgfxSubmit %.3f ms | waitSubmit %.3f ms waitRender %.3f ms | draws %.0f blits %.0f views %.0f\n",
       static_cast<unsigned long long>(frames), secs, f / secs, gpuFrame / f, cpuSubmit / f, waitSubmit / f, waitRender / f, static_cast<double>(numDraw) / f,
       static_cast<double>(numBlit) / f, static_cast<double>(numViews) / f);
+   fprintf(stderr, "PERFPROBE: mode %d | additive meshes/frame <0.1%% %.1f <1%% %.1f <10%% %.1f rest %.1f\n", g_probeMode.load(), static_cast<double>(g_probeAdd[0].exchange(0)) / f,
+      static_cast<double>(g_probeAdd[1].exchange(0)) / f, static_cast<double>(g_probeAdd[2].exchange(0)) / f, static_cast<double>(g_probeAdd[3].exchange(0)) / f);
+   static const bool probeCycle = getenv("VPX_PROBE_CYCLE") != nullptr;
+   if (probeCycle)
+      g_probeMode = (g_probeMode + 1) % 4;
    fprintf(stderr, "PERFPROBE: latency total %.3f | sim %.3f rsubmit %.3f present %.3f queue %.3f lgpu %.3f ms | vram %lld MB\n", lat[0] / f, lat[1] / f, lat[2] / f, lat[3] / f, lat[4] / f, lat[5] / f,
       static_cast<long long>(stats->gpuMemoryUsed / 1000000));
    for (double& l : lat)

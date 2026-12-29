@@ -1,6 +1,7 @@
 // license:GPLv3+
 
-#include "core/stdafx.h" 
+#include "core/stdafx.h"
+#include <atomic> 
 #include "primitive.h"
 
 #include "core/VPApp.h"
@@ -894,6 +895,8 @@ void Primitive::RenderRelease()
    m_renderer = nullptr;
 }
 
+extern std::atomic<int> g_probeMode; // PROBE
+extern std::atomic<uint32_t> g_probeAdd[4];
 void Primitive::Render(const unsigned int renderMask)
 {
    assert(m_renderer != nullptr);
@@ -955,6 +958,13 @@ void Primitive::Render(const unsigned int renderMask)
    // don't render additive primitive if there is nothing to add
    if (!isUIPass && m_d.m_addBlend && (m_d.m_color == 0 || alpha == 0.f))
       return;
+   if (!isUIPass && m_d.m_addBlend) // PROBE
+   {
+      const float a = fabsf(alpha) * 0.01f;
+      if (g_probeMode == 2 || (g_probeMode == 3 && a < 0.01f))
+         return;
+      g_probeAdd[a < 0.001f ? 0 : a < 0.01f ? 1 : a < 0.1f ? 2 : 3]++;
+   }
 
    if (m_groupdRendering)
       m_fullMatrix.SetIdentity();
@@ -1004,7 +1014,7 @@ void Primitive::Render(const unsigned int renderMask)
    m_renderer->m_renderDevice->ResetRenderState();
 
    // Request probes before setting up state since this can trigger a renderprobe update which modifies the render state
-   RenderProbe *const refraction_probe = m_ptable->GetRenderProbe(m_d.m_szRefractionProbe);
+   RenderProbe *const refraction_probe = g_probeMode == 1 ? nullptr : m_ptable->GetRenderProbe(m_d.m_szRefractionProbe);
    RenderTarget *const refractions = refraction_probe ? refraction_probe->Render(renderMask) : nullptr;
 
    const Material *const mat = m_ptable->GetMaterial(m_d.m_szMaterial);
