@@ -2081,8 +2081,75 @@ void Player::FramePacingGameLoop()
 
 extern void PrecompSplineTonemap(const float displayMaxLum, float out[6]);
 
+// PROBE (not for cab-release): VPX_PROBE_BALLS=n keeps n extra balls bouncing on the playfield, from VPX_PROBE_BALLS_AT (default 12) seconds
+// on. Fixed random sequence. A ball that stalls, drains, leaves the table or sits in a kicker is thrown again.
+static void ProbeBouncingBalls(Player *const player)
+{
+   static const int count = getenv("VPX_PROBE_BALLS") ? atoi(getenv("VPX_PROBE_BALLS")) : 0;
+   if (count <= 0)
+      return;
+   static const uint64_t startMs = 1000ull * (getenv("VPX_PROBE_BALLS_AT") ? atoi(getenv("VPX_PROBE_BALLS_AT")) : 12);
+   static const uint64_t firstMs = SDL_GetTicks();
+   const uint64_t now = SDL_GetTicks();
+   if (now - firstMs < startMs)
+      return;
+   static uint32_t seed = 12345u;
+   const auto rnd = [](const float a, const float b) { seed = seed * 1664525u + 1013904223u; return a + (b - a) * (float)(seed >> 8) / 16777216.f; };
+   struct Slot { Ball *ball = nullptr; uint64_t slowSince = 0, lastThrow = 0; };
+   static vector<Slot> slots(count);
+   static int throws = 0, created = 0;
+   static uint64_t lastLog = 0;
+   const float w = player->m_ptable->m_right, h = player->m_ptable->m_bottom;
+   for (Slot &s : slots)
+   {
+      if (s.ball != nullptr && std::find(player->m_vball.begin(), player->m_vball.end(), s.ball) == player->m_vball.end())
+         s.ball = nullptr; // Destroyed by the script
+      if (s.ball != nullptr && s.ball->m_hitBall.m_d.m_lockedInKicker)
+      {
+         if (s.slowSince == 0)
+            s.slowSince = now;
+         if (now - s.slowSince < 2000)
+            continue;
+         player->DestroyBall(s.ball);
+         s.ball = nullptr;
+      }
+      const float a = rnd(0.f, 6.2831853f), v = rnd(18.f, 35.f);
+      const vec3 pos(w * rnd(0.25f, 0.75f), h * rnd(0.2f, 0.55f), 26.f), vel(v * cosf(a), v * sinf(a), 0.f);
+      if (s.ball == nullptr)
+      {
+         s.ball = player->CreateBall(pos.x, pos.y, 1.f, vel.x, vel.y, 0.f, 25.f, 1.f);
+         s.slowSince = 0; s.lastThrow = now; created++;
+         continue;
+      }
+      const vec3 p = s.ball->GetPosition(), u = s.ball->GetVelocity();
+      const bool lost = p.y > h * 0.88f || p.y < 0.f || p.x < 0.f || p.x > w || p.z < -40.f || p.z > 400.f;
+      const bool slow = u.x * u.x + u.y * u.y < 4.f;
+      if (!slow)
+         s.slowSince = 0;
+      else if (s.slowSince == 0)
+         s.slowSince = now;
+      if (lost || (slow && now - s.slowSince > 700))
+      {
+         s.ball->SetPosition(pos);
+         s.ball->SetVelocity(vel);
+         s.slowSince = 0; s.lastThrow = now; throws++;
+      }
+      else if (now - s.lastThrow > 3000)
+      {
+         s.ball->SetVelocity(vel);
+         s.lastThrow = now;
+      }
+   }
+   if (now - lastLog > 5000)
+   {
+      lastLog = now;
+      PLOGI << "PROBEBALLS: on table " << player->m_vball.size() << " created " << created << " rethrown " << throws;
+   }
+}
+
 void Player::PrepareFrame()
 {
+   ProbeBouncingBalls(this);
    // Rendering outputs to m_renderDevice->GetBackBufferTexture(). If MSAA is used, it is resolved as part of the rendering (i.e. this surface is NOT the MSAA render surface but its resolved copy)
    // Then it is tonemapped/bloom/dither/... to m_renderDevice->GetPostProcessRenderTarget1() if needed for postprocessing (sharpen, FXAA,...), or directly to the main output framebuffer otherwise
    // The optional postprocessing is done from m_renderDevice->GetPostProcessRenderTarget1() to the main output framebuffer
