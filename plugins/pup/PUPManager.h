@@ -179,6 +179,9 @@ private:
    static int Render(VPXRenderContext2D* const renderCtx, void* context);
    static void OnGetRenderer(const unsigned int eventId, void* context, void* msgData);
 
+   const unsigned int m_renderPupScreenId;
+   static void OnRenderPupScreen(const unsigned int eventId, void* context, void* msgData);
+
    const unsigned int m_getAudioSrcId;
    const unsigned int m_onAudioSrcChangedId;
    const AudioSrcId m_audioSrcDef;

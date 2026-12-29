@@ -42,6 +42,7 @@
 // Ancillary window rendering
 #define VPXPI_MSG_GET_AUX_RENDERER      "GetAuxRenderer:1"      // Broadcasted with a GetAncillaryRendererMsg to discover ancillary window renderer implemented in plugins
 #define VPXPI_EVT_AUX_RENDERER_CHG      "AuxRendererChanged:1"  // Broadcasted when an ancillary renderer is added or removed
+#define VPXPI_MSG_RENDER_PUP_SCREEN     "RenderPupScreen:1"     // Broadcasted with a RenderPupScreenMsg to draw a single PinUp Player screen inside the playfield (legacy Flasher.VideoCapUpdate="PUPSCREENnn")
 
 typedef void* VPXTexture;
 
@@ -157,6 +158,16 @@ typedef struct GetAncillaryRendererMsg
    unsigned int count; // Number of entries, also position to put next entry
    AncillaryRendererDef* entries; // Pointer to an array of maxEntryCount entries to be filled
 } GetAncillaryRendererMsg;
+
+typedef struct RenderPupScreenMsg
+{
+   // Request
+   int screenNum;                 // PinUp Player screen number
+   VPXRenderContext2D* renderCtx; // Context to draw the screen into, filling its source surface, or null to only query if the screen exists
+   float alpha;                   // Opacity to apply (0..1)
+   // Response
+   int handled;                   // Set to 1 by the plugin which owns the screen
+} RenderPupScreenMsg;
 
 
 // Helper defines

@@ -913,6 +913,11 @@ void PUPScreen::Render(VPXRenderContext2D* const ctx, int pass) {
    if (GetHost())
       return;
 
+   // Shown on the playfield: packs then place the window behind the backglass, only to be captured, but it is raised when a media
+   // starts, so it would cover the backglass
+   if (m_embeddedTicks != 0 && (SDL_GetTicks() - m_embeddedTicks) < 500)
+      return;
+
    // ForcePop / ForcePopBack hide their window (underlay, image and video, not the label overlay)
    // when their media ends with no background to return to, until the next media start or FN 1.
    if (m_mode == Mode::Off || m_mode == Mode::MusicOnly || m_hidden)
@@ -946,6 +951,23 @@ void PUPScreen::Render(VPXRenderContext2D* const ctx, int pass) {
             pLabel->Render(ctx, m_rect, m_pagenum, m_screenAlpha * m_overlayAlpha);
       break;
    }
+}
+
+void PUPScreen::RenderEmbedded(VPXRenderContext2D* const ctx, float alpha)
+{
+   assert(std::this_thread::get_id() == m_apiThread);
+
+   m_embeddedTicks = SDL_GetTicks();
+
+   if (m_mode == Mode::Off || m_mode == Mode::MusicOnly || m_hidden || m_windowHidden)
+      return;
+
+   const SDL_Rect rect { 0, 0, static_cast<int>(ctx->srcWidth), static_cast<int>(ctx->srcHeight) };
+   alpha *= m_screenAlpha;
+   m_background.Render(ctx, rect, alpha);
+   m_pMediaPlayerManager->Render(ctx, rect, alpha);
+   if (!m_pMediaPlayerManager->IsMainPlaying() && !m_pMediaPlayerManager->IsBackgroundPlaying())
+      m_staticImage.Render(ctx, rect, alpha);
 }
 
 string PUPScreen::ToString(bool full) const
