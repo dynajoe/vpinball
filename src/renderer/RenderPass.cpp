@@ -2,9 +2,11 @@
 
 #include "core/stdafx.h"
 #include "RenderPass.h"
+#include <atomic>
 #include "RenderCommand.h"
 #include "RenderDevice.h"
 
+extern std::atomic<int> g_probeMode; // PROBE
 void PerfProbeNameView(uint16_t viewId, const string& passName, const string& rtName); // PROBE build only, see RenderDevice.cpp
 
 RenderPass::RenderPass(const string& name, RenderTarget* const rt)
@@ -27,6 +29,7 @@ void RenderPass::Reset(const string& name, RenderTarget* const rt)
    m_singleLayerRendering = -1;
    m_areaOfInterest.x = m_areaOfInterest.y = m_areaOfInterest.z = m_areaOfInterest.w = FLT_MAX;
    m_depthReadback = false;
+   m_partialResolve = false;
    m_sortKey = 0;
    m_mergeable = true;
    ClearCommands();
@@ -251,6 +254,13 @@ bool RenderPass::Execute(const bool log)
    {
       m_rt->Activate();
       #if defined(ENABLE_BGFX)
+      if (m_partialResolve && g_probeMode == 2 && !m_rt->IsBackBuffer())
+      {
+         // See platforms/patches/bgfx-partial-resolve.patch
+         RenderDevice* const rd = m_rt->GetRenderDevice();
+         rd->m_activeViewClearFlags = static_cast<uint16_t>(rd->m_activeViewClearFlags | 0x8000);
+         bgfx::setViewClear(rd->m_activeViewId, rd->m_activeViewClearFlags, rd->m_activeViewClearColor);
+      }
       PerfProbeNameView(m_rt->GetRenderDevice()->m_activeViewId, m_name, m_rt->m_name);
       #if defined(_DEBUG)
       bgfx::setViewName(m_rt->GetRenderDevice()->m_activeViewId, (m_name + " [RT=" + m_rt->m_name + ']').c_str());

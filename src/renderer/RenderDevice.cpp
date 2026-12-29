@@ -821,7 +821,7 @@ static int PerfProbePeriod()
 }
 
 // VPX_PROBE_CYCLE=1: every probe window switches to the next mode, so that they are compared within one and the same game:
-// 0 = normal, 1 = refraction copies limited to the area read, 2 = black texels of additive meshes discarded, 3 = both
+// 0 = normal, 1 = refraction copies limited to the area read, 2 = also resolving only that area, 3 = normal again (control)
 std::atomic<int> g_probeMode { 0 };
 std::atomic<uint32_t> g_probeAdd[4] {}; // Additive meshes drawn: below 0.1%, below 1%, below 10%, the others
 

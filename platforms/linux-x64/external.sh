@@ -139,6 +139,9 @@ fi
 # build bgfx
 #
 
+BGFX_PARTIAL_RESOLVE_PATCH="$(git rev-parse --show-toplevel 2>/dev/null || echo /src)/platforms/patches/bgfx-partial-resolve.patch"
+[ -f "${BGFX_PARTIAL_RESOLVE_PATCH}" ] || BGFX_PARTIAL_RESOLVE_PATCH=/src/platforms/patches/bgfx-partial-resolve.patch
+
 BGFX_EXPECTED_SHA="${BGFX_CMAKE_VERSION}-${BGFX_PATCH_SHA}"
 BGFX_FOUND_SHA="$([ -f bgfx/cache.txt ] && cat bgfx/cache.txt || echo "")"
 
@@ -156,6 +159,7 @@ if [ "${BGFX_EXPECTED_SHA}" != "${BGFX_FOUND_SHA}" ]; then
    cd bgfx.cmake
    rm -rf bgfx
    mv ../bgfx-${BGFX_PATCH_SHA} bgfx
+   patch -d bgfx -p1 < "${BGFX_PARTIAL_RESOLVE_PATCH}"
    cmake -S. \
       -DBGFX_LIBRARY_TYPE=SHARED \
       -DBGFX_BUILD_TOOLS=OFF \
