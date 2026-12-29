@@ -218,11 +218,20 @@ void FlexDMD::AdvertiseDisplay()
       {
          // Allocate the advertised frame backing store, so that requests always return a valid frame
          std::lock_guard renderLock(m_renderMutex);
-         if (m_rgbFrame == nullptr)
-            m_rgbFrame = new uint8_t[m_width * m_height * 3]();
+         if (GetRenderMode() == RenderMode_DMD_RGB)
+         {
+            if (m_rgbFrame == nullptr)
+               m_rgbFrame = new uint8_t[m_width * m_height * 3]();
+            m_callContexts.emplace_back(this, 0, m_rgbFrame);
+         }
+         else
+         {
+            if (m_lumFP32Frame == nullptr)
+               m_lumFP32Frame = new float[m_width * m_height]();
+            m_callContexts.emplace_back(this, 0, m_lumFP32Frame);
+         }
          if (m_idFrame.empty())
             m_idFrame.resize(m_width * m_height);
-         m_callContexts.emplace_back(this, 0, m_rgbFrame);
       }
       m_dmdProvider.SetItem({ //
          .id = { .endpointId = m_endpointId, .resId = GetId() << 8 },
@@ -230,7 +239,9 @@ void FlexDMD::AdvertiseDisplay()
          .width = static_cast<unsigned int>(m_width),
          .height = static_cast<unsigned int>(m_height),
          .callContext = &m_callContexts[0],
-         .frameFormat = CTLPI_DISPLAY_FORMAT_SRGB888,
+         // Gray modes stay luminance frames, tinted by the display profile (upstream 7758cd0cd colors them with the DMD color instead:
+         // a dark saturated red-orange, whose shades are flattened by the display renderer once the panel is as bright as it was)
+         .frameFormat = GetRenderMode() == RenderMode_DMD_RGB ? CTLPI_DISPLAY_FORMAT_SRGB888 : CTLPI_DISPLAY_FORMAT_LUM32F,
          .GetRenderFrame = GetRenderFrame,
          .identifyFormat = GetRenderMode() == RenderMode_DMD_GRAY_2 ? CTLPI_DISPLAY_ID_FORMAT_BITPLANE2 : CTLPI_DISPLAY_ID_FORMAT_BITPLANE4,
          .GetIdentifyFrame = GetIdentifyFrame });
@@ -408,7 +419,7 @@ void FlexDMD::RenderLoop()
             if (m_renderMode == RenderMode_DMD_RGB)
                UpdateRGBFrame();
             else if ((m_renderMode == RenderMode_DMD_GRAY_2) || (m_renderMode == RenderMode_DMD_GRAY_4))
-               UpdateColoredGrayFrame();
+               UpdateLumFP32Frame();
             UpdateIdentifyFrame();
          }
       }
@@ -663,16 +674,20 @@ void FlexDMD::PublishFrame()
 {
    const int back = 1 - m_pubIndex.load(std::memory_order_relaxed);
    std::vector<uint8_t>& buf = m_pubFrame[back];
-   // All DMD modes are advertised as SRGB888, gray ones being colored by the DMD color
    if (m_renderMode == RenderMode_DMD_RGB)
-      UpdateRGBFrame();
+   {
+      const uint8_t* const __restrict src = UpdateRGBFrame();
+      buf.assign(src, src + static_cast<size_t>(m_width) * m_height * 3);
+   }
    else if ((m_renderMode == RenderMode_DMD_GRAY_2) || (m_renderMode == RenderMode_DMD_GRAY_4))
-      UpdateColoredGrayFrame();
+   {
+      const float* const __restrict src = UpdateLumFP32Frame();
+      const size_t bytes = static_cast<size_t>(m_width) * m_height * sizeof(float);
+      buf.resize(bytes);
+      memcpy(buf.data(), src, bytes);
+   }
    else
       return; // segment modes have no render frame
-   if (m_rgbFrame == nullptr)
-      return;
-   buf.assign(m_rgbFrame, m_rgbFrame + static_cast<size_t>(m_width) * m_height * 3);
    UpdateIdentifyFrame();
    m_pubIdFrame[back] = m_idFrame;
    m_pubFrameId[back] = m_frameId;

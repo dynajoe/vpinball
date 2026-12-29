@@ -87,8 +87,8 @@ public:
 
    // Render the scene and publish a thread-safe snapshot of the source frame. Main thread only.
    void RenderAndPublish();
-   // Thread-safe accessor for the last published source frame (RGB888 in all DMD modes) and the matching
-   // identify frame. Pointers are owned by this FlexDMD; { 0, nullptr, nullptr } until first render.
+   // Thread-safe accessor for the last published source frame (RGB888 in RGB mode, LUM32F in gray
+   // modes) and the matching identify frame. Pointers are owned by this FlexDMD; { 0, nullptr, nullptr } until first render.
    struct RenderSnapshot { unsigned int frameId; const void* frame; const uint8_t* idFrame; };
    RenderSnapshot GetRenderSnapshot() const;
 
