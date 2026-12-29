@@ -13,6 +13,7 @@ $input v_worldPos, v_tablePos, v_normal, v_texcoord0
 
 uniform vec4 staticColor_Alpha;
 uniform vec4 lightCenter_doShadow;
+uniform vec4 alphaTestValue; // Above 1: additive drawing, where black adds nothing
 
 #ifdef TEX
 SAMPLER2D      (tex_base_color, 0); // base color
@@ -40,6 +41,11 @@ void main()
 		const float light_dist = length(light_dir);
 		const float shadow = get_light_ball_shadow(lightCenter_doShadow.xyz, light_dir, light_dist);
 		result.rgb *= shadow;
+	#endif
+
+	#ifdef TEX
+		if (alphaTestValue.x > 1.0 && all(equal(result.rgb, vec3_splat(0.0))))
+			discard;
 	#endif
 
 	gl_FragColor = result;

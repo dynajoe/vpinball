@@ -961,8 +961,6 @@ void Primitive::Render(const unsigned int renderMask)
    if (!isUIPass && m_d.m_addBlend) // PROBE
    {
       const float a = fabsf(alpha) * 0.01f;
-      if (g_probeMode == 2 || (g_probeMode == 3 && a < 0.01f))
-         return;
       g_probeAdd[a < 0.001f ? 0 : a < 0.01f ? 1 : a < 0.1f ? 2 : 3]++;
    }
 
@@ -1014,7 +1012,7 @@ void Primitive::Render(const unsigned int renderMask)
    m_renderer->m_renderDevice->ResetRenderState();
 
    // Request probes before setting up state since this can trigger a renderprobe update which modifies the render state
-   RenderProbe *const refraction_probe = g_probeMode == 1 ? nullptr : m_ptable->GetRenderProbe(m_d.m_szRefractionProbe);
+   RenderProbe *const refraction_probe = m_ptable->GetRenderProbe(m_d.m_szRefractionProbe);
    RenderTarget *const refractions = refraction_probe ? refraction_probe->Render(renderMask) : nullptr;
 
    const Material *const mat = m_ptable->GetMaterial(m_d.m_szMaterial);
@@ -1067,7 +1065,10 @@ void Primitive::Render(const unsigned int renderMask)
       m_renderer->m_renderDevice->m_basicShader->SetVector(ShaderUniform::staticColor_Alpha, color.x * color.w, color.y * color.w, color.z * color.w, color.w);
       m_renderer->m_renderDevice->m_basicShader->SetTechnique(lightmap ? (img ? ShaderTechnique::unshaded_with_texture_shadow : ShaderTechnique::unshaded_without_texture_shadow)
                                                  : (img ? ShaderTechnique::unshaded_with_texture : ShaderTechnique::unshaded_without_texture));
+      if (g_probeMode & 2) // PROBE: 2 = tell fs_unshaded that black adds nothing
+         m_renderer->m_renderDevice->m_basicShader->SetAlphaTestValue(2.f);
       m_renderer->m_renderDevice->DrawMesh(m_renderer->m_renderDevice->m_basicShader, true, m_d.m_vPosition, m_d.m_depthBias, m_meshBuffer, RenderDevice::TRIANGLELIST, 0, m_groupdRendering ? m_numGroupIndices : (uint32_t)m_mesh.NumIndices());
+      m_renderer->m_renderDevice->m_basicShader->SetAlphaTestValue(-1.f);
    }
    else
    {
@@ -1147,6 +1148,39 @@ void Primitive::Render(const unsigned int renderMask)
          if (refractions)
          {
             refraction_probe->ExtendAreaOfInterest(xMin, xMax, yMin, yMax);
+            // The shader samples the screen copy where the position shifted by up to the thickness, in any direction, is seen (see compute_refraction)
+            float cxMin = FLT_MAX, cyMin = FLT_MAX, cxMax = -FLT_MAX, cyMax = -FLT_MAX;
+            const float t = fabsf(m_d.m_refractionThickness);
+            for (int eye = 0; eye < m_renderer->m_renderDevice->m_nEyes; eye++)
+            {
+               const Matrix3D& mv = m_renderer->GetMVP().GetModelView(eye);
+               const Matrix3D proj = m_renderer->GetMVP().GetFlippedProj(eye);
+               Vertex3Ds lo(FLT_MAX, FLT_MAX, FLT_MAX), hi(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+               for (int i = 0; i < 8; i++)
+               {
+                  const float x = (i & 1) ? m_mesh.m_minAABound.x : m_mesh.m_maxAABound.x;
+                  const float y = (i & 2) ? m_mesh.m_minAABound.y : m_mesh.m_maxAABound.y;
+                  const float z = (i & 4) ? m_mesh.m_minAABound.z : m_mesh.m_maxAABound.z;
+                  const float vx = mv._11 * x + mv._21 * y + mv._31 * z + mv._41, vy = mv._12 * x + mv._22 * y + mv._32 * z + mv._42, vz = mv._13 * x + mv._23 * y + mv._33 * z + mv._43;
+                  lo.x = min(lo.x, vx - t); lo.y = min(lo.y, vy - t); lo.z = min(lo.z, vz - t);
+                  hi.x = max(hi.x, vx + t); hi.y = max(hi.y, vy + t); hi.z = max(hi.z, vz + t);
+               }
+               for (int i = 0; i < 8; i++)
+               {
+                  const float x = (i & 1) ? lo.x : hi.x, y = (i & 2) ? lo.y : hi.y, z = (i & 4) ? lo.z : hi.z;
+                  const float w = proj._14 * x + proj._24 * y + proj._34 * z + proj._44;
+                  if (w <= 0.f)
+                  {
+                     cxMin = cyMin = -1.f;
+                     cxMax = cyMax = 1.f;
+                     break;
+                  }
+                  const float px = (proj._11 * x + proj._21 * y + proj._31 * z + proj._41) / w, py = (proj._12 * x + proj._22 * y + proj._32 * z + proj._42) / w;
+                  cxMin = min(cxMin, px); cxMax = max(cxMax, px);
+                  cyMin = min(cyMin, py); cyMax = max(cyMax, py);
+               }
+            }
+            refraction_probe->ExtendCopyArea(cxMin, cxMax, cyMin, cyMax);
             const vec4 colorR = convertColor(mat->m_cRefractionTint, m_d.m_refractionThickness);
             m_renderer->m_renderDevice->m_basicShader->SetVector(ShaderUniform::refractionTint_thickness, &colorR);
             m_renderer->m_renderDevice->m_basicShader->SetTexture(ShaderUniform::tex_refraction, refractions->GetColorSampler());

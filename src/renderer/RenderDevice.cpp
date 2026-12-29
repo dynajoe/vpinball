@@ -821,7 +821,7 @@ static int PerfProbePeriod()
 }
 
 // VPX_PROBE_CYCLE=1: every probe window switches to the next mode, so that they are compared within one and the same game:
-// 0 = normal, 1 = no refraction probes, 2 = no additive (light) meshes, 3 = no additive mesh below 1% strength
+// 0 = normal, 1 = refraction copies limited to the area read, 2 = black texels of additive meshes discarded, 3 = both
 std::atomic<int> g_probeMode { 0 };
 std::atomic<uint32_t> g_probeAdd[4] {}; // Additive meshes drawn: below 0.1%, below 1%, below 10%, the others
 
@@ -894,6 +894,8 @@ static void PerfProbeOnFrame(const bgfx::Stats* const stats)
    static const bool probeCycle = getenv("VPX_PROBE_CYCLE") != nullptr;
    if (probeCycle)
       g_probeMode = (g_probeMode + 1) % 4;
+   else if (getenv("VPX_PROBE_MODE") != nullptr)
+      g_probeMode = atoi(getenv("VPX_PROBE_MODE"));
    fprintf(stderr, "PERFPROBE: latency total %.3f | sim %.3f rsubmit %.3f present %.3f queue %.3f lgpu %.3f ms | vram %lld MB\n", lat[0] / f, lat[1] / f, lat[2] / f, lat[3] / f, lat[4] / f, lat[5] / f,
       static_cast<long long>(stats->gpuMemoryUsed / 1000000));
    for (double& l : lat)
