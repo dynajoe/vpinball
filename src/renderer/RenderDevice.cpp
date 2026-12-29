@@ -845,10 +845,10 @@ static void PerfProbeOnFrame(const bgfx::Stats* const stats)
    struct ViewAcc { double gpu = 0., cpu = 0.; uint64_t n = 0; uint32_t order = 0; };
    static ankerl::unordered_dense::map<string, ViewAcc> views;
    static uint64_t winStart = 0, frames = 0;
-   static double gpuFrame = 0., cpuSubmit = 0., waitSubmit = 0., waitRender = 0.;
+   static double gpuFrame = 0., cpuSubmit = 0., waitSubmit = 0., waitRender = 0., lat[6] = {};
    static uint64_t numDraw = 0, numCompute = 0, numBlit = 0, numViews = 0;
    static uint32_t lastGpuFrame = 0xFFFFFFFFu;
-   const uint64_t now = usec();
+   const uint64_t now = SDL_GetTicksNS() / 1000ull;
    if (winStart == 0)
       winStart = now;
    if (stats->gpuFrameNum != lastGpuFrame)
@@ -859,8 +859,13 @@ static void PerfProbeOnFrame(const bgfx::Stats* const stats)
       cpuSubmit += static_cast<double>(stats->cpuTimeEnd - stats->cpuTimeBegin) * 1000. / static_cast<double>(stats->cpuTimerFreq);
       waitSubmit += static_cast<double>(stats->waitSubmit) * 1000. / static_cast<double>(stats->cpuTimerFreq);
       waitRender += static_cast<double>(stats->waitRender) * 1000. / static_cast<double>(stats->cpuTimerFreq);
-      numDraw += stats->numDraw; numCompute += stats->numCompute; numBlit += stats->numBlit; numViews += stats->numViews;
-      for (uint16_t i = 0; i < stats->numViews; i++)
+      {
+         const int64_t l[6] = { stats->latencyTotal, stats->latencySimulation, stats->latencyRenderSubmit, stats->latencyPresent, stats->latencyQueue, stats->latencyGpu };
+         for (int i = 0; i < 6; i++)
+            lat[i] += static_cast<double>(l[i]) * 1000. / static_cast<double>(stats->cpuTimerFreq);
+      }
+      numDraw += stats->numDraw; numCompute += stats->numCompute; numBlit += stats->numBlit; numViews += stats->numViewStats;
+      for (uint16_t i = 0; i < stats->numViewStats; i++)
       {
          const bgfx::ViewStats& vs = stats->viewStats[i];
          ViewAcc& acc = views[vs.name[0] != 0 ? string(vs.name) : std::format("view#{}", vs.view)];
@@ -878,6 +883,10 @@ static void PerfProbeOnFrame(const bgfx::Stats* const stats)
    fprintf(stderr, "PERFPROBE: frames %llu in %.2fs (%.2f fps) | gpuFrame %.3f ms | bgfxSubmit %.3f ms | waitSubmit %.3f ms waitRender %.3f ms | draws %.0f blits %.0f views %.0f\n",
       static_cast<unsigned long long>(frames), secs, f / secs, gpuFrame / f, cpuSubmit / f, waitSubmit / f, waitRender / f, static_cast<double>(numDraw) / f,
       static_cast<double>(numBlit) / f, static_cast<double>(numViews) / f);
+   fprintf(stderr, "PERFPROBE: latency total %.3f | sim %.3f rsubmit %.3f present %.3f queue %.3f lgpu %.3f ms | vram %lld MB\n", lat[0] / f, lat[1] / f, lat[2] / f, lat[3] / f, lat[4] / f, lat[5] / f,
+      static_cast<long long>(stats->gpuMemoryUsed / 1000000));
+   for (double& l : lat)
+      l = 0.;
    if (g_pplayer)
    {
       const FrameProfiler& lp = g_pplayer->m_logicProfiler;
