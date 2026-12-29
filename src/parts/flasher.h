@@ -198,6 +198,7 @@ private:
 
    void ResetVideoCap();
    bool m_isVideoCap = false;
+   int m_videoCapPupScreen = -1; // PinUp Player screen drawn on this flasher by the PUP plugin, instead of capturing its window
    int m_videoCapWidth = 0;
    int m_videoCapHeight = 0;
    RECT m_videoSourceRect {};

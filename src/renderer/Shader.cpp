@@ -507,6 +507,8 @@ Shader::Shader(RenderDevice* renderDevice, const ShaderId id, const bool isStere
          }
          m_uniformHandles[i] = bgfx::createUniform(u.name.c_str(), type, n);
       }
+      // Handle idx values may be brand new or recycled: drop any cached values
+      ResetUniformValueCache();
 
    #elif defined(ENABLE_OPENGL)
       memset(m_techniques, 0, sizeof(ShaderTechnique*) * static_cast<unsigned int>(ShaderTechnique::COUNT));
@@ -533,6 +535,7 @@ Shader::Shader(RenderDevice* renderDevice, const ShaderId id, const bool isStere
                m_stateSize += ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniform)].stateSize;
             }
    m_state = new ShaderState(this, m_renderDevice->UseLowPrecision());
+   m_activeState = m_state;
    m_state->Clear();
 
    #if defined(ENABLE_BGFX) || defined(ENABLE_OPENGL)
@@ -597,6 +600,8 @@ Shader::~Shader()
          if (bgfx::isValid(m_uniformHandles[i]))
             bgfx::destroy(m_uniformHandles[i]);
       }
+      // The destroyed handles' idx values may be recycled by later createUniform
+      ResetUniformValueCache();
 
    #elif defined(ENABLE_OPENGL)
       for (int j = 0; j < static_cast<unsigned int>(ShaderTechnique::COUNT); ++j)
@@ -616,21 +621,22 @@ Shader::~Shader()
    #endif
 }
 
-void Shader::Begin()
+void Shader::Begin(ShaderState* commandState)
 {
    assert(current_shader == nullptr);
-   assert(m_state->m_technique != ShaderTechnique::COUNT);
+   m_activeState = commandState ? commandState : m_state;
+   assert(m_activeState->m_technique != ShaderTechnique::COUNT);
    current_shader = this;
 
    #if defined(ENABLE_BGFX)
    // MipMap generation will drop previously bound uniforms, so we need to ensure it is done before binding the uniforms
-   for (const auto& uniformName : m_uniforms[static_cast<unsigned int>(m_state->m_technique)])
+   for (const auto& uniformName : m_uniforms[static_cast<unsigned int>(m_activeState->m_technique)])
       if (ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].type == ShaderUniformType::Sampler)
       {
-         const uint8_t* const src = m_state->m_state.data() + m_stateOffsets[static_cast<unsigned int>(uniformName)];
+         const uint8_t* const src = m_activeState->m_state.data() + m_stateOffsets[static_cast<unsigned int>(uniformName)];
          const int v = *(int*)src;
          const int pos = v & 0x0FF;
-         std::shared_ptr<const Sampler> texel = pos > 0 ? m_state->m_samplers[pos - 1] : m_renderDevice->m_nullTexture;
+         std::shared_ptr<const Sampler> texel = pos > 0 ? m_activeState->m_samplers[pos - 1] : m_renderDevice->m_nullTexture;
          assert(RenderTarget::GetCurrentRenderTarget()->IsBackBuffer()
             || (RenderTarget::GetCurrentRenderTarget()->GetColorSampler().get() != texel.get()
                && (!RenderTarget::GetCurrentRenderTarget()->HasDepth() || RenderTarget::GetCurrentRenderTarget()->GetDepthSampler().get() != texel.get())));
@@ -643,15 +649,15 @@ void Shader::Begin()
          break; // We sorted the samplers before other uniforms
 
    #else
-   if (m_boundTechnique != m_state->m_technique)
+   if (m_boundTechnique != m_activeState->m_technique)
    {
       m_renderDevice->m_curTechniqueChanges++;
-      m_boundTechnique = m_state->m_technique;
+      m_boundTechnique = m_activeState->m_technique;
       #if defined(ENABLE_OPENGL)
-      glUseProgram(m_techniques[static_cast<unsigned int>(m_state->m_technique)]->program);
+      glUseProgram(m_techniques[static_cast<unsigned int>(m_activeState->m_technique)]->program);
       #elif defined(ENABLE_DX9)
       //CHECKD3D(m_shader->SetTechnique((D3DXHANDLE)shaderTechniqueNames[m_state->m_technique].name.c_str()));
-      const char* const stn = shaderTechniqueNames[static_cast<unsigned int>(m_state->m_technique)].name.c_str();
+      const char* const stn = shaderTechniqueNames[static_cast<unsigned int>(m_activeState->m_technique)].name.c_str();
       const HRESULT hrTmp = m_shader->SetTechnique((D3DXHANDLE)stn);
       if (FAILED(hrTmp))
       {
@@ -662,7 +668,7 @@ void Shader::Begin()
    }
    #endif
 
-   for (const auto& uniformName : m_uniforms[static_cast<unsigned int>(m_state->m_technique)])
+   for (const auto& uniformName : m_uniforms[static_cast<unsigned int>(m_activeState->m_technique)])
       ApplyUniform(uniformName);
 
    #if defined(ENABLE_DX9)
@@ -676,6 +682,7 @@ void Shader::End()
 {
    assert(current_shader == this);
    current_shader = nullptr;
+   m_activeState = m_state;
    #if defined(ENABLE_BGFX)
    m_renderDevice->m_program = BGFX_INVALID_HANDLE;
    #elif defined(ENABLE_DX9)
@@ -954,6 +961,52 @@ void Shader::SetBasic(const Material * const mat, Texture * const pin)
    }
 }
 
+#if defined(ENABLE_BGFX)
+// Last value recorded to BGFX for each uniform handle. BGFX retains uniform
+// values across submits and frames (they live in the backend's value store,
+// from which each draw uploads the uniforms its program uses), so re-recording
+// an unchanged value is pure encoder and replay overhead. Without this cache
+// every draw call re-records every uniform of its technique — view matrices,
+// lighting blocks and global flags included — because the memcmp skip in
+// ApplyUniform below is compiled out for BGFX.
+//
+// BGFX interns uniform handles BY NAME: createUniform of the same name from
+// different Shader objects returns the same refcounted handle. The cache is
+// therefore global and keyed by handle idx — a per-shader cache would let one
+// shader's set mask a needed set through another shader sharing the name.
+//
+// Samplers are never cached: texture bindings (bgfx::setTexture) are per-draw
+// state, not retained values.
+//
+// Only the render thread records draws (the invariant the current_shader
+// static already relies on), so no synchronization. Reset whenever a Shader is
+// created or destroyed: handle idx values are recycled by BGFX, and a recycled
+// idx must never inherit the previous owner's bytes.
+namespace
+{
+   vector<vector<uint8_t>> s_bgfxUniformValueCache;
+
+   // Records 'data' as the current value for this handle. Returns false when
+   // the exact bytes were already recorded, i.e. the set can be skipped.
+   bool RecordUniformValue(const uint16_t idx, const void* const data, const size_t size)
+   {
+      if (idx >= s_bgfxUniformValueCache.size())
+         s_bgfxUniformValueCache.resize(idx + 1);
+      vector<uint8_t>& last = s_bgfxUniformValueCache[idx];
+      if (last.size() == size && memcmp(last.data(), data, size) == 0)
+         return false;
+      last.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+      return true;
+   }
+}
+
+// Any direct bgfx::setUniform on a handle a Shader also drives would leave stale
+// bytes here and let a needed re-set be skipped. There is none in the tree today
+// (the last one, the manual MSAA depth resolve, went away upstream in d0755b9b7);
+// a new one must record its value through RecordUniformValue first.
+void Shader::ResetUniformValueCache() { s_bgfxUniformValueCache.clear(); }
+#endif
+
 void Shader::ApplyUniform(const ShaderUniform uniformName)
 {
    assert(static_cast<unsigned int>(uniformName) < static_cast<unsigned int>(ShaderUniform::COUNT));
@@ -963,9 +1016,9 @@ void Shader::ApplyUniform(const ShaderUniform uniformName)
    bgfx::UniformHandle desc = m_uniformHandles[static_cast<unsigned int>(uniformName)];
 
    #elif defined(ENABLE_OPENGL)
-   uint8_t* const __restrict dst = m_boundState[static_cast<unsigned int>(m_state->m_technique)]->m_state.data() + m_stateOffsets[static_cast<unsigned int>(uniformName)];
+   uint8_t* const __restrict dst = m_boundState[static_cast<unsigned int>(m_activeState->m_technique)]->m_state.data() + m_stateOffsets[static_cast<unsigned int>(uniformName)];
    // For OpenGL uniform binding state is per technique (i.e. program)
-   const UniformDesc& desc = m_techniques[static_cast<unsigned int>(m_state->m_technique)]->uniform_desc[static_cast<unsigned int>(uniformName)];
+   const UniformDesc& desc = m_techniques[static_cast<unsigned int>(m_activeState->m_technique)]->uniform_desc[static_cast<unsigned int>(uniformName)];
    assert(desc.location >= 0); // Do not apply to an unused uniform
    if (desc.location < 0) // FIXME remove
       return;
@@ -975,7 +1028,7 @@ void Shader::ApplyUniform(const ShaderUniform uniformName)
    const UniformDesc& desc = m_uniform_desc[static_cast<unsigned int>(uniformName)];
    #endif
 
-   const uint8_t* const src = m_state->m_state.data() + m_stateOffsets[static_cast<unsigned int>(uniformName)];
+   const uint8_t* const src = m_activeState->m_state.data() + m_stateOffsets[static_cast<unsigned int>(uniformName)];
    #if !defined(ENABLE_BGFX)
    if ((ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].type != ShaderUniformType::Sampler)
       && memcmp(dst, src, ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].stateSize) == 0)
@@ -983,7 +1036,7 @@ void Shader::ApplyUniform(const ShaderUniform uniformName)
       #if defined(ENABLE_OPENGL)
       if (ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].type == ShaderUniformType::DataBlock)
       {
-         glUniformBlockBinding(m_techniques[static_cast<unsigned int>(m_state->m_technique)]->program, desc.location, 0);
+         glUniformBlockBinding(m_techniques[static_cast<unsigned int>(m_activeState->m_technique)]->program, desc.location, 0);
          glBindBufferRange(GL_UNIFORM_BUFFER, 0, desc.blockBuffer, 0, ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].stateSize);
          return;
       }
@@ -991,6 +1044,13 @@ void Shader::ApplyUniform(const ShaderUniform uniformName)
       return;
       #endif
    }
+   #else
+   // Skip recording values BGFX already holds (see s_bgfxUniformValueCache).
+   // Comparing the source state bytes is enough: the payload put on the wire
+   // below is a pure function of them. Samplers are always re-applied.
+   if ((ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].type != ShaderUniformType::Sampler)
+      && !RecordUniformValue(desc.idx, src, ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].stateSize))
+      return;
    #endif
    m_renderDevice->m_curParameterChanges++;
 
@@ -1002,7 +1062,7 @@ void Shader::ApplyUniform(const ShaderUniform uniformName)
       #elif defined(ENABLE_OPENGL)
       glBindBuffer(GL_UNIFORM_BUFFER, desc.blockBuffer);
       glBufferData(GL_UNIFORM_BUFFER, ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].stateSize, src, GL_STREAM_DRAW);
-      glUniformBlockBinding(m_techniques[static_cast<unsigned int>(m_state->m_technique)]->program, desc.location, 0);
+      glUniformBlockBinding(m_techniques[static_cast<unsigned int>(m_activeState->m_technique)]->program, desc.location, 0);
       glBindBufferRange(GL_UNIFORM_BUFFER, 0, desc.blockBuffer, 0, ShaderUniformDef::coreUniforms[static_cast<unsigned int>(uniformName)].stateSize);
       #elif defined(ENABLE_DX9)
       assert(false); // Unsupported on DX9
@@ -1128,7 +1188,7 @@ void Shader::ApplyUniform(const ShaderUniform uniformName)
       {
          const int v = *(int*)src;
          const int pos = v & 0x0FF;
-         std::shared_ptr<const Sampler> texel = pos > 0 ? m_state->m_samplers[pos - 1] : m_renderDevice->m_nullTexture;
+         std::shared_ptr<const Sampler> texel = pos > 0 ? m_activeState->m_samplers[pos - 1] : m_renderDevice->m_nullTexture;
          assert(texel != nullptr);
          const SamplerAddressMode clampu = (SamplerAddressMode)((v >> 8) & 0x0F);
          const SamplerAddressMode clampv = (SamplerAddressMode)((v >> 12) & 0x0F);
@@ -1276,11 +1336,14 @@ void Shader::ApplyUniform(const ShaderUniform uniformName)
 
 bgfx::ProgramHandle Shader::GetCore() const
 {
+   // Called between Begin/End while submitting: the technique must come from
+   // the state being executed, which is the command's snapshot (m_activeState),
+   // not m_state — command execution no longer copies the snapshot over m_state.
    assert(current_shader != nullptr);
    return (m_renderDevice->GetActiveRenderState().GetRenderState(RenderState::CLIPPLANEENABLE) == RenderState::RS_TRUE)
-         && bgfx::isValid(m_clipPlaneTechniques[static_cast<unsigned int>(m_state->m_technique)])
-      ? m_clipPlaneTechniques[static_cast<unsigned int>(m_state->m_technique)]
-      : m_techniques[static_cast<unsigned int>(m_state->m_technique)];
+         && bgfx::isValid(m_clipPlaneTechniques[static_cast<unsigned int>(m_activeState->m_technique)])
+      ? m_clipPlaneTechniques[static_cast<unsigned int>(m_activeState->m_technique)]
+      : m_techniques[static_cast<unsigned int>(m_activeState->m_technique)];
 }
 
 void Shader::loadProgram(const bgfx::EmbeddedShader* embeddedShaders, ShaderTechnique technique, const char* vsName, const char* fsName, const bool isClipVariant)
