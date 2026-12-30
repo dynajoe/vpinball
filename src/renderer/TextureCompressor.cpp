@@ -359,6 +359,9 @@ namespace
       // (basis_universal has one for ASTC 6x6 HDR, of which our BC6H encoder is a part).
       if (IsHdr(srcFormat))
       {
+         static const char* const probe = getenv("VPX_PROBE_HDRFMT"); // PROBE: 9 = RGB9E5F, 6 = BC6H, for HDR images only
+         if (probe && *probe == '9')
+            return bgfx::TextureFormat::RGB9E5F;
          for (const auto format : { bgfx::TextureFormat::BC6HU, bgfx::TextureFormat::RGB9E5F, bgfx::TextureFormat::RG11B10F })
             if (IsFormatUsable(format, width, height, false, checkSize))
                return format;
@@ -380,6 +383,9 @@ namespace
 
    bool IsCompressibleSourceFormat(BaseTexture::Format format)
    {
+      static const bool probe = getenv("VPX_PROBE_HDRFMT") != nullptr;
+      if (probe)
+         return format == BaseTexture::RGB_FP16 || format == BaseTexture::RGB_FP32;
       switch (format)
       {
       case BaseTexture::RGB:
@@ -750,7 +756,7 @@ std::shared_ptr<const CompressedTexture> TextureCompressor::CompressToCache(cons
 }
 
 TextureCompressor::TextureCompressor(std::filesystem::path cacheFolder)
-   : m_cacheFolder(std::move(cacheFolder))
+   : m_cacheFolder(getenv("VPX_PROBE_TEXCACHE") != nullptr ? std::filesystem::path(getenv("VPX_PROBE_TEXCACHE")) : std::move(cacheFolder))
 {
 }
 

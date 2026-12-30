@@ -62,7 +62,7 @@ Renderer::Renderer(PinTable* const table, VPX::Window* wnd, VideoSyncMode& syncM
 #if defined(ENABLE_BGFX)
    constexpr int MSAASamples[] = { 1, 4, 6, 8, 16 };
    const int nMSAASamples = MSAASamples[m_table->GetSettings().GetPlayer_MSAASamples()];
-   const bool compressTextures = m_table->GetSettings().GetPlayer_CompressTextures();
+   const bool compressTextures = m_table->GetSettings().GetPlayer_CompressTextures() || getenv("VPX_PROBE_HDRFMT") != nullptr; // PROBE
 #elif defined(ENABLE_OPENGL)
    constexpr int MSAASamples[] = { 1, 4, 6, 8, 16 };
    int nMSAASamples = MSAASamples[m_table->GetSettings().GetPlayer_MSAASamples()];
