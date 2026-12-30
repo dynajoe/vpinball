@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "core/stdafx.h"
+#include "core/VPApp.h"
 #include "renderer/Renderer.h"
 
 #include "math/matrix.h"
