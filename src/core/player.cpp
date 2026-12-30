@@ -2147,6 +2147,38 @@ static void ProbeBouncingBalls(Player *const player)
    }
 }
 
+// PROBE (not for cab-release): VPX_PROBE_LIGHTLOG=<file> records the brightness of every light for each frame: a line of names, then raw floats
+static void ProbeLightLog(PinTable* const table)
+{
+   static const char* const path = getenv("VPX_PROBE_LIGHTLOG");
+   if (path == nullptr)
+      return;
+   static FILE* file = nullptr;
+   static vector<Light*> lights;
+   if (file == nullptr)
+   {
+      file = fopen(path, "wb");
+      if (file == nullptr)
+         return;
+      for (IEditable* const part : table->GetParts())
+         if (part->GetItemType() == eItemLight)
+         {
+            lights.push_back(static_cast<Light*>(part));
+            fprintf(file, "%s ", part->GetName().c_str());
+         }
+      fprintf(file, "\n");
+   }
+   vector<float> v;
+   v.reserve(lights.size());
+   for (const Light* const l : lights)
+   {
+      const float full = l->m_d.m_intensity * l->m_d.m_intensity_scale;
+      v.push_back(full != 0.f ? l->m_currentIntensity / full : 0.f);
+   }
+   fwrite(v.data(), sizeof(float), v.size(), file);
+   fflush(file);
+}
+
 void Player::PrepareFrame()
 {
    ProbeBouncingBalls(this);
@@ -2178,6 +2210,7 @@ void Player::PrepareFrame()
 
    // New Frame event
    FireTimers(-1);
+   ProbeLightLog(m_ptable);
 
    // Check if we should turn animate the plunger light.
    ushock_output_set(HID_OUTPUT_PLUNGER, ((m_time_msec - m_physics->GetLastPlungerHit()) < 512) && ((m_time_msec & 512) > 0));
