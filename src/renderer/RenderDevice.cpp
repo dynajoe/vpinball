@@ -893,7 +893,14 @@ static void PerfProbeOnFrame(const bgfx::Stats* const stats)
       static_cast<double>(g_probeAdd[1].exchange(0)) / f, static_cast<double>(g_probeAdd[2].exchange(0)) / f, static_cast<double>(g_probeAdd[3].exchange(0)) / f);
    static const bool probeCycle = getenv("VPX_PROBE_CYCLE") != nullptr;
    if (probeCycle)
-      g_probeMode = (g_probeMode + 1) % 4;
+   {
+      // Digits of the modes to go through: 0 normal, 1 smaller copies, 2 + smaller resolve, 3 + smaller resolve of the depth only, 4 no ball shadow,
+      // 5 no texture nor ball shadow, 6 also without color write, 7 no additive mesh, 8 normal (control)
+      static const string list = getenv("VPX_PROBE_CYCLE");
+      static size_t pos = 0;
+      pos = (pos + 1) % list.size();
+      g_probeMode = list[pos] - '0';
+   }
    else if (getenv("VPX_PROBE_MODE") != nullptr)
       g_probeMode = atoi(getenv("VPX_PROBE_MODE"));
    fprintf(stderr, "PERFPROBE: latency total %.3f | sim %.3f rsubmit %.3f present %.3f queue %.3f lgpu %.3f ms | vram %lld MB\n", lat[0] / f, lat[1] / f, lat[2] / f, lat[3] / f, lat[4] / f, lat[5] / f,

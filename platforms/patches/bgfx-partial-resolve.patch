@@ -1,19 +1,20 @@
 --- a/src/renderer_vk.cpp	2026-12-29 17:15:37.222674219 -0600
-+++ b/src/renderer_vk.cpp	2026-12-29 17:15:37.246673846 -0600
-@@ -1507,6 +1507,7 @@
++++ b/src/renderer_vk.cpp	2026-12-29 18:04:28.025186591 -0600
+@@ -1507,6 +1507,8 @@
  			, m_captureSize(0)
  			, m_variableRateShadingSupported(false)
  			, m_depthResolveSupported(false)
 +			, m_partialResolve(false)
++			, m_partialResolveDepthOnly(false)
  			, m_lowLatencySupported(false)
  		{
  			bx::memSet(m_numDescriptorPools, 0, sizeof(m_numDescriptorPools) );
-@@ -4522,6 +4523,50 @@
+@@ -4522,6 +4524,50 @@
  			m_fbh = _fbh;
  		}
  
 +		// View clear flag (unused by BGFX): the application only reads this view's frame buffer through the blits of the next view
-+		static constexpr uint16_t kClearPartialResolve = UINT16_C(0x8000);
++		static constexpr uint16_t kClearPartialResolve = UINT16_C(0xC000);
 +
 +		// Limit the pending resolve of the active frame buffer to the area read by the blits of the given view
 +		void restrictResolveToBlits(const BlitState& _bs, uint16_t _view)
@@ -59,15 +60,27 @@
  		void leaveFrameBuffer(FrameBufferVK& oldFrameBuffer)
  		{
  			oldFrameBuffer.resolve();
-@@ -7453,6 +7498,7 @@
+@@ -7453,6 +7499,8 @@
  
  		bool m_variableRateShadingSupported;
  		bool m_depthResolveSupported;
++		bool m_partialResolveDepthOnly; // PROBE
 +		bool m_partialResolve; // The last view only needs to be resolved for the blits of the next one
  
  		bool              m_lowLatencySupported;
  		LatencyMode::Enum m_lowLatencyMode;
-@@ -14395,6 +14441,12 @@
+@@ -12948,7 +12996,9 @@
+ 						|| 0 != (texture.m_flags & BGFX_TEXTURE_RT_TRANSIENT)
+ 						;
+ 
+-					texture.resolve(s_renderVK->m_commandBuffer, at.flags, at.layer, at.numLayers, at.mip, rect, resolved);
++					const bool fullColor = s_renderVK->m_partialResolveDepthOnly && VK_IMAGE_ASPECT_COLOR_BIT == texture.m_aspectFlags; // PROBE
++					const Rect full(0, 0, bx::narrowCast<uint16_t>(m_width), bx::narrowCast<uint16_t>(m_height) );
++					texture.resolve(s_renderVK->m_commandBuffer, at.flags, at.layer, at.numLayers, at.mip, fullColor ? full : rect, resolved);
+ 				}
+ 			}
+ 
+@@ -14395,8 +14445,15 @@
  							beginRenderPass = false;
  						}
  
@@ -79,12 +92,16 @@
 +
  						fbh = renderView->m_fbh;
  						setFrameBuffer(fbh);
++						m_partialResolveDepthOnly = false;
  
-@@ -14484,9 +14536,11 @@
+ 						stateMask = isValid(fbh)
+ 							? getAttachmentStateMask(m_frameBuffers[fbh.idx].m_attachment, m_frameBuffers[fbh.idx].m_numTh)
+@@ -14484,9 +14541,12 @@
  						Rect renderArea;
  						renderArea.setIntersect(renderView->m_clippedRect, framebufferRect);
  
 +						m_partialResolve = 0 != (clr.m_flags & kClearPartialResolve);
++						m_partialResolveDepthOnly = 0 != (clr.m_flags & 0x4000);
 +
  						uint16_t clearFlags = partialColorClear
 -							? clr.m_flags & ~BGFX_CLEAR_COLOR

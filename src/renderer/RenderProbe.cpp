@@ -238,7 +238,7 @@ void RenderProbe::ApplyAreaOfInterest()
       if (pass == vs.copyPass)
       {
          // Copy the area read by the refracting parts, and the one read by the blur (which covers its own radius around the area it writes)
-         if ((g_probeMode == 1 || g_probeMode == 2) && copyBounds.x <= copyBounds.z && pass->m_commands.size() == 1)
+         if ((g_probeMode >= 1 && g_probeMode <= 3) && copyBounds.x <= copyBounds.z && pass->m_commands.size() == 1)
          {
             const float w = static_cast<float>(pass->m_rt->GetWidth()), h = static_cast<float>(pass->m_rt->GetHeight());
             float x1 = copyBounds.x, y1 = copyBounds.y, x2 = copyBounds.z, y2 = copyBounds.w;
