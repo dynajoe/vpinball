@@ -404,6 +404,33 @@ void B2SRenderer::RenderBulbs(VPXRenderContext2D* ctx, const B2SServer* server, 
    }
 }
 
+// An image is uploaded to the GPU when it is first drawn. Animated backglasses may hold many full size images (over 60MB each), and
+// uploading one during the game makes that frame late. So draw them all once while the game starts, spread over the first frames
+// and with an alpha too small to change any pixel.
+void B2SRenderer::PreloadBulbImages(VPXRenderContext2D* ctx)
+{
+   constexpr size_t maxBytesPerFrame = 32u << 20; // At least one image per frame, whatever its size
+   constexpr size_t maxBytes = 2048u << 20; // Beyond, keep loading on first use to not fill up the GPU memory
+   constexpr float invisible = 1e-30f; // 0 would be skipped by the renderer
+   size_t frameBytes = 0;
+   const auto& bulbs = m_b2s->m_backglassIlluminations;
+   while (m_nextPreload < bulbs.size() && frameBytes < maxBytesPerFrame && m_preloadedBytes < maxBytes)
+   {
+      const B2SBulb& bulb = *bulbs[m_nextPreload++];
+      for (const VPXTexture image : { bulb.m_offImage, bulb.m_image })
+      {
+         const VPXTextureInfo* const texInfo = image ? GetTextureInfo(image) : nullptr;
+         if (texInfo == nullptr)
+            continue;
+         ctx->DrawImage(ctx, image, 1.f, 1.f, 1.f, invisible, 0.f, 0.f, static_cast<float>(texInfo->width), static_cast<float>(texInfo->height), 0.f, 0.f, 0.f, // No rotation
+            static_cast<float>(bulb.m_locationX), static_cast<float>(bulb.m_locationY), static_cast<float>(bulb.m_width), static_cast<float>(bulb.m_height));
+         const size_t bytes = static_cast<size_t>(texInfo->width) * static_cast<size_t>(texInfo->height) * 4u;
+         frameBytes += bytes;
+         m_preloadedBytes += bytes;
+      }
+   }
+}
+
 void B2SRenderer::RenderScores(VPXRenderContext2D* ctx, B2SServer* server, const B2SScores& scores, float elapsed)
 {
    if (server == nullptr)
@@ -871,6 +898,7 @@ bool B2SRenderer::RenderBackglass(VPXRenderContext2D* ctx, B2SServer* server)
    }
 
    // Draw illuminations, scores and DMD overlays
+   PreloadBulbImages(ctx);
    RenderBulbs(ctx, server, m_b2s->m_backglassIlluminations, elapsed, dualMode);
    RenderScores(ctx, server, m_b2s->m_backglassScores, elapsed);
    const VPXTexture backImage = m_b2s->m_backglassImage.m_image ? m_b2s->m_backglassImage.m_image
