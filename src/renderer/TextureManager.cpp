@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "core/stdafx.h"
+#include "ProbeEvents.h"
 
 #include "TextureManager.h"
 #include "RenderDevice.h"
@@ -99,7 +100,11 @@ std::shared_ptr<const BaseTexture> TextureManager::LoadBitmapCC(ITexManCacheable
             return cached;
       }
 #endif
-   return memtex->GetRawBitmap(resizeOnLowMem, m_maxTexDimension);
+   const uint64_t probeStart = SDL_GetTicksNS();
+   auto probeRaw = memtex->GetRawBitmap(resizeOnLowMem, m_maxTexDimension);
+   if (const double ms = static_cast<double>(SDL_GetTicksNS() - probeStart) * 1e-6; ms > 2.)
+      ProbeEvents::Add(std::format("decode {} {:.0f}ms", probeRaw ? probeRaw->GetName() : string(), ms));
+   return probeRaw;
 }
 
 void TextureManager::EndLoading(const vector<Texture*>& tableImages) const

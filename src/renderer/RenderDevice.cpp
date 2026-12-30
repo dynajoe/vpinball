@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "core/stdafx.h"
+#include "ProbeEvents.h"
 #include "renderer/Renderer.h"
 
 #include "math/matrix.h"
@@ -1526,7 +1527,16 @@ void RenderDevice::BGFXDesktopRenderLoop(const bgfx::Init& init)
          BEGIN_SPAN(tagSpan, "BGFX->GPU")
          lastSubmitTimestamp = now;
          g_pplayer->m_renderProfiler->EnterProfileSection(FrameProfiler::PROFILE_RENDER_FLIP);
+         const uint64_t probeFlip = SDL_GetTicksNS();
          Flip();
+         {
+            const uint64_t t = SDL_GetTicksNS();
+            static uint64_t last = t;
+            const bgfx::Stats* const st = bgfx::getStats();
+            ProbeEvents::EndFrame(static_cast<double>(t - last) * 1e-6, static_cast<double>(t - probeFlip) * 1e-6,
+               static_cast<double>(st->cpuTimeEnd - st->cpuTimeBegin) * 1000. / static_cast<double>(st->cpuTimerFreq), 13.);
+            last = t;
+         }
          g_pplayer->m_renderProfiler->ExitProfileSection();
          // Split time spent in Flip between GPU submission and time spent in GPU present
          if (!(syncMode == VideoSyncMode::VSM_FRAME_PACING && waitableSwapchain))

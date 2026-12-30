@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "core/stdafx.h"
+#include "ProbeEvents.h"
 #include "RenderTarget.h"
 
 #include "parts/Collection.h"
@@ -118,6 +119,7 @@ RenderTarget::RenderTarget(RenderDevice* const rd, const SurfaceType type, const
    , m_has_depth(with_depth)
    , m_shared_depth(with_depth && (sharedDepth != nullptr))
 {
+   ProbeEvents::Add(std::format("target {} {}x{}", name, width, height));
    assert(nMSAASamples >= 1);
    assert(type != SurfaceType::RT_CUBEMAP || nMSAASamples == 1); // Cubemap render target do not support multisampling
 

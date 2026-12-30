@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "core/stdafx.h"
+#include "ProbeEvents.h"
 #include "Sampler.h"
 #include "RenderDevice.h"
 
@@ -342,6 +343,7 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
          if (bgfx::isValid(m_nomipsTexture))
             bgfx::destroy(m_nomipsTexture);
          m_nomipsTexture = BGFX_INVALID_HANDLE;
+         ProbeEvents::Add(std::format("packed image {} {}x{}", m_name, m_width, m_height));
          const bgfx::Memory* mem = bgfx::makeRef(m_compressed->data.data(), static_cast<uint32_t>(m_compressed->data.size()),
             [](void*, void* userData) { delete static_cast<std::shared_ptr<const CompressedTexture>*>(userData); }, new std::shared_ptr<const CompressedTexture>(m_compressed));
          m_mipsTexture = bgfx::createTexture2D(m_width, m_height, m_compressed->numMips > 1, 1, m_bgfx_format, flags, mem);
@@ -376,6 +378,8 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
          m_nomipsTexture = bgfx::createTexture2D(m_width, m_height, false, 1, m_bgfx_format, m_isTextureUpdateLinear ? BGFX_TEXTURE_NONE : BGFX_TEXTURE_SRGB);
          bgfx::setName(m_nomipsTexture, (m_name + ".NoMipMap").c_str());
       }
+      if (m_textureUpdate->size > 1000000u)
+         ProbeEvents::Add(std::format("image {} {}x{} {}MB{}", m_name, m_width, m_height, m_textureUpdate->size >> 20, m_dynamic ? " dynamic" : ""));
       bgfx::updateTexture2D(m_nomipsTexture, 0, 0, 0, 0, m_width, m_height, m_textureUpdate);
       m_textureUpdate = nullptr;
       m_pendingMipMapGen = true;
