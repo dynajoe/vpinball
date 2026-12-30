@@ -54,6 +54,7 @@ public:
    bool GetReflectionNoLightmaps() const { return m_disableLightReflection; }
    void SetReflectionNoLightmaps(const bool disableLightmaps) { m_disableLightReflection = disableLightmaps; }
    void ExtendAreaOfInterest(const float xMin, const float xMax, const float yMin, const float yMax);
+   void ExtendCopyArea(const float xMin, const float xMax, const float yMin, const float yMax); // Clip space area that may be sampled from the screen copy
    void ApplyAreaOfInterest();
 
    // Load/Save
@@ -120,6 +121,7 @@ private:
       int staticAccumCount = 0; // Number of samples accumulated so far in the static parts prerender
       RenderPass* copyPass = nullptr; // Pass that performs the screen space copy
       vector<RenderPass*> probePasses; // Passes recorded by this probe's renders since the last ApplyAreaOfInterest (which applies the area of interest to them only)
+      vec4 copyBounds = vec4(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX); // xMin, yMin, xMax, yMax
       vec4 reflection_clip_bounds = vec4(FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX);
    };
    std::unordered_map<const RenderView*, ViewState> m_viewState;

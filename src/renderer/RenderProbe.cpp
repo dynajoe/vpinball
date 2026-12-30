@@ -200,6 +200,15 @@ void RenderProbe::ExtendAreaOfInterest(const float xMin, const float xMax, const
    }
 }
 
+void RenderProbe::ExtendCopyArea(const float xMin, const float xMax, const float yMin, const float yMax)
+{
+   vec4& b = State().copyBounds;
+   b.x = min(b.x, xMin);
+   b.y = min(b.y, yMin);
+   b.z = max(b.z, xMax);
+   b.w = max(b.w, yMax);
+}
+
 void RenderProbe::ApplyAreaOfInterest()
 {
    // Only apply to the passes recorded by this probe's renders. Dependencies must not be followed as they
@@ -208,6 +217,8 @@ void RenderProbe::ApplyAreaOfInterest()
    // clipped with this render's view dependent bounds.
    ViewState& vs = State();
    const vec4& bounds = vs.reflection_clip_bounds;
+   const vec4 copyBounds = vs.copyBounds;
+   vs.copyBounds = vec4(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
    if (bounds.x == FLT_MAX)
    {
       // No part used the probe in this render: leave its passes unclipped
@@ -223,7 +234,28 @@ void RenderProbe::ApplyAreaOfInterest()
    for (RenderPass* pass : vs.probePasses)
    {
       if (pass == vs.copyPass)
+      {
+         // Copy the area read by the refracting parts, and the one read by the blur (which covers its own radius around the area it writes)
+         if (copyBounds.x <= copyBounds.z && pass->m_commands.size() == 1)
+         {
+            const float w = static_cast<float>(pass->m_rt->GetWidth()), h = static_cast<float>(pass->m_rt->GetHeight());
+            float x1 = copyBounds.x, y1 = copyBounds.y, x2 = copyBounds.z, y2 = copyBounds.w;
+            if (m_roughness > 0)
+            {
+               const float bx = margin + 4.f * blurRadius / w, by = margin + 4.f * blurRadius / h;
+               x1 = min(x1, bounds.x - bx);
+               y1 = min(y1, bounds.y - by);
+               x2 = max(x2, bounds.z + bx);
+               y2 = max(y2, bounds.w + by);
+            }
+            // 2 pixels more for the bilinear footprint and rounding. Pixel rows go from top to bottom
+            const auto toPixel = [](const float v, const float size) { return static_cast<int>(clamp(v, 0.f, size)); };
+            const int px1 = toPixel((0.5f + 0.5f * x1) * w - 2.f, w - 1.f), px2 = toPixel((0.5f + 0.5f * x2) * w + 3.f, w);
+            const int py1 = toPixel((0.5f - 0.5f * y2) * h - 2.f, h - 1.f), py2 = toPixel((0.5f - 0.5f * y1) * h + 3.f, h);
+            pass->m_commands[0]->SetCopyRegion(px1, py1, max(1, px2 - px1), max(1, py2 - py1));
+         }
          continue;
+      }
       // Clip space spans 2 units, so a pixel is 2 / size
       const float mx = margin + 2.f * blurRadius / static_cast<float>(pass->m_rt->GetWidth());
       const float my = margin + 2.f * blurRadius / static_cast<float>(pass->m_rt->GetHeight());

@@ -56,6 +56,12 @@ public:
    void SetCopy(RenderTarget* from, RenderTarget* to, bool color, bool depth,
                 const int x1 = -1, const int y1 = -1, const int w1 = -1, const int h1 = -1,
                 const int x2 = -1, const int y2 = -1, const int w2 = -1, const int h2 = -1, const int srcLayer = -1, const int dstLayer = -1);
+   // Limit a full copy between same sized targets to a part of it, in pixels from the top left
+   void SetCopyRegion(const int x, const int y, const int w, const int h)
+   {
+      assert(m_command == RC_COPY);
+      m_copySrcRect = m_copyDstRect = vec4(static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h));
+   }
    void SetDrawMesh(Shader* shader, std::shared_ptr<MeshBuffer> mb, const RenderDevice::PrimitiveTypes type, const uint32_t startIndex, const uint32_t indexCount, const bool isTransparent, const float depth);
 #if defined(ENABLE_BGFX)
    void SetDrawTransientMesh(Shader* shader, std::shared_ptr<UIListGeometry> geo, const RenderDevice::PrimitiveTypes type, const uint32_t startIndex,
