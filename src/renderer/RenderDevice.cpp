@@ -4,6 +4,7 @@
 #include "ProbeEvents.h"
 #include <sys/resource.h>
 #include <time.h>
+#include "core/VPApp.h"
 #include "renderer/Renderer.h"
 
 #include "math/matrix.h"
