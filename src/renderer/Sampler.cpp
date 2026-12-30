@@ -576,7 +576,16 @@ void Sampler::UpdateTexture(std::shared_ptr<const BaseTexture> surf, const bool 
    m_rd->m_curTextureUpdates++;
 #ifdef ENABLE_BGFX
    static const bool probeDual = getenv("VPX_PROBE_HDRDUAL") != nullptr; // PROBE
-   if (probeDual && !m_dynamic && m_width >= 1024 && surf->datac() != nullptr && (surf->m_format == BaseTexture::RGB_FP16 || surf->m_format == BaseTexture::RGB_FP32))
+   // VPX_PROBE_HDRONLY=<text>,<text>: only the images whose name contains one of these, as all of them do not fit on the larger tables
+   static const string probeOnly = getenv("VPX_PROBE_HDRONLY") ? getenv("VPX_PROBE_HDRONLY") : "";
+   bool probeWanted = probeOnly.empty();
+   for (size_t b = 0; b < probeOnly.size() && !probeWanted;)
+   {
+      const size_t e = min(probeOnly.find(',', b), probeOnly.size());
+      probeWanted = m_name.find(probeOnly.substr(b, e - b)) != string::npos;
+      b = e + 1;
+   }
+   if (probeDual && probeWanted && !m_dynamic && m_width >= 1024 && surf->datac() != nullptr && (surf->m_format == BaseTexture::RGB_FP16 || surf->m_format == BaseTexture::RGB_FP32))
    {
       // PROBE: only the dithered variant, all formats together ran out of GPU memory
       g_probeDither = true;
