@@ -578,12 +578,12 @@ void Sampler::UpdateTexture(std::shared_ptr<const BaseTexture> surf, const bool 
    static const bool probeDual = getenv("VPX_PROBE_HDRDUAL") != nullptr; // PROBE
    if (probeDual && !m_dynamic && m_width >= 1024 && surf->datac() != nullptr && (surf->m_format == BaseTexture::RGB_FP16 || surf->m_format == BaseTexture::RGB_FP32))
    {
-      auto hdr9 = std::async(std::launch::async, [&]() { return TextureCompressor::Compress(*surf, bgfx::TextureFormat::RGB9E5F); });
+      // PROBE: only the dithered variant, all formats together ran out of GPU memory
       g_probeDither = true;
       auto bc6 = TextureCompressor::Compress(*surf, bgfx::TextureFormat::RGB9E5F); // PROBE: mode 5 is now the dithered RGB9E5F
       g_probeDither = false;
       const std::lock_guard lock(m_textureUpdateMutex);
-      m_probeAlt[0] = hdr9.get();
+      m_probeAlt[0] = nullptr;
       m_probeAlt[1] = bc6;
       PLOGI << "PROBE: variants of '" << m_name << "' " << m_width << 'x' << m_height << ' ' << (m_probeAlt[0] != nullptr) << (m_probeAlt[1] != nullptr);
    }
