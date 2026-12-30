@@ -36,6 +36,9 @@ public:
    // Compressed image from the disk cache only (nullptr if not cached)
    std::shared_ptr<BaseTexture> LoadCached(const Texture* image, unsigned int maxTexDim);
 
+   // compressAll: compress all the images. compactHdr: store the HDR ones as RGB9E5F (instead of BC6H when all are compressed)
+   static void SetMode(bool compressAll, bool compactHdr);
+
    static bool IsSupported(const BaseTexture& tex);
 
    static bgfx::TextureFormat::Enum SelectFormatFor(BaseTexture::Format srcFormat, bool opaque, unsigned int width, unsigned int height);

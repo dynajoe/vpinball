@@ -190,6 +190,7 @@ PropFloat(Player, BloomStrengthScale, "Bloom Strength"s, "Multiplier on the bloo
 PropBool(Player, ForceMotionBlurOff, "Disable Motion Blur"s, "Disable ball motion blur.\nThis feature is BGFX only (and not supported in VR, stereo or headtracking)"s, false);
 PropBool(Player, ForceAnisotropicFiltering, "Force Anisotropic Filtering"s, "Force anisotropic filtering for better rendering quality/texture clarity at the cost of a bit of performance"s, true);
 PropBool(Player, CompressTextures, "Compress Textures"s, "Compress textures to GPU formats to reduce memory use (pre-processed on first load, cached afterwards). BGFX only"s, true);
+PropBool(Player, CompactHDRTextures, "Compact Light Images"s, "Store the HDR images of the table (baked lightmaps) in half the GPU memory, which makes tables with many lightmaps faster. Other images are not changed (pre-processed on first load, cached afterwards). BGFX only"s, false);
 PropBool(Player, UseNVidiaAPI, "Alternative Depth Buffer"s, "Use NVidia API to manage Depth Buffer on DirectX 9 only. May solve some rendering issues"s, false);
 PropBool(Player, SoftwareVertexProcessing, "Software Vertex Processing"s, "Activate this on DirectX 9 only, if you have issues using an old Intel graphics chip"s, false);
 PropBool(Player, DisableAO, "Disable Ambient Occlusion"s, ""s, false);

@@ -27,6 +27,9 @@
 
 namespace
 {
+   std::atomic<bool> s_compressAll { true };
+   std::atomic<bool> s_compactHdr { false };
+
    struct CacheHeader
    {
       char magic[4] = { 'V', 'P', 'X', 'T' };
@@ -38,7 +41,7 @@ namespace
       uint32_t height = 0;
       uint32_t numMips = 0;
       uint64_t dataSize = 0;   // Size of the uncompressed texture data
-      uint64_t packedSize = 0; // Size of the deflated data stored in the file
+      uint64_t packedSize = 0; // Size of the data stored in the file: deflated, or as is if equal to dataSize
    };
 
    bool IsCacheFormat(uint32_t format)
@@ -69,8 +72,9 @@ namespace
          || header.dataSize != bimg::imageGetSize(nullptr, header.width, header.height, 1, false, true, 1, static_cast<bimg::TextureFormat::Enum>(header.format))
          || header.dataSize > std::numeric_limits<mz_ulong>::max() || header.packedSize == 0 || header.packedSize > compressBound(static_cast<mz_ulong>(header.dataSize)))
          return nullptr;
-      vector<uint8_t> packed(static_cast<size_t>(header.packedSize));
-      if (!in.read(reinterpret_cast<char*>(packed.data()), static_cast<std::streamsize>(header.packedSize)))
+      const bool stored = header.packedSize == header.dataSize;
+      vector<uint8_t> packed(stored ? 0 : static_cast<size_t>(header.packedSize));
+      if (!stored && !in.read(reinterpret_cast<char*>(packed.data()), static_cast<std::streamsize>(header.packedSize)))
          return nullptr;
       auto result = std::make_shared<CompressedTexture>();
       result->format = static_cast<bgfx::TextureFormat::Enum>(header.format);
@@ -78,6 +82,8 @@ namespace
       result->height = header.height;
       result->numMips = static_cast<uint8_t>(header.numMips);
       result->data.resize(header.dataSize);
+      if (stored)
+         return in.read(reinterpret_cast<char*>(result->data.data()), static_cast<std::streamsize>(header.dataSize)) ? result : nullptr;
       mz_ulong unpackedSize = static_cast<mz_ulong>(header.dataSize);
       if (uncompress(result->data.data(), &unpackedSize, packed.data(), static_cast<mz_ulong>(header.packedSize)) != Z_OK || unpackedSize != header.dataSize)
          return nullptr;
@@ -188,7 +194,9 @@ namespace
    }
 
    // Note: A float denormal channel (only from float images) next to a larger one makes the scaling multiply slow on x86 without DAZ (see utils/denormals.h), so the texture loading and render threads set it
-   uint32_t PackRgb9E5(const float* const rgb)
+   // The 3 channels share the exponent of the largest one, so rounding a dim channel next to a bright one to the nearest value turns
+   // a smooth gradient into visible steps. Rounding up with a probability of the remainder keeps the average of the area instead
+   uint32_t PackRgb9E5(const float* const rgb, uint32_t seed)
    {
       constexpr float maxValue = 65408.f;
       const float r = clamp(rgb[0], 0.f, maxValue);
@@ -204,9 +212,18 @@ namespace
          invScale *= 0.5f;
          exponent++;
       }
-      const uint32_t rm = static_cast<uint32_t>(r * invScale + 0.5f);
-      const uint32_t gm = static_cast<uint32_t>(g * invScale + 0.5f);
-      const uint32_t bm = static_cast<uint32_t>(b * invScale + 0.5f);
+      const auto dither = [&seed, invScale](const float v)
+      {
+         seed += 0x9e3779b9u;
+         uint32_t h = seed;
+         h = (h ^ (h >> 16)) * 0x7feb352du;
+         h = (h ^ (h >> 15)) * 0x846ca68bu;
+         h ^= h >> 16;
+         return min(511u, static_cast<uint32_t>(v * invScale + static_cast<float>(h >> 8) * (1.f / 16777216.f)));
+      };
+      const uint32_t rm = dither(r);
+      const uint32_t gm = dither(g);
+      const uint32_t bm = dither(b);
       return rm | (gm << 9) | (bm << 18) | (static_cast<uint32_t>(exponent) << 27);
    }
 
@@ -359,6 +376,8 @@ namespace
       // (basis_universal has one for ASTC 6x6 HDR, of which our BC6H encoder is a part).
       if (IsHdr(srcFormat))
       {
+         if (s_compactHdr && IsFormatUsable(bgfx::TextureFormat::RGB9E5F, width, height, false, checkSize))
+            return bgfx::TextureFormat::RGB9E5F;
          for (const auto format : { bgfx::TextureFormat::BC6HU, bgfx::TextureFormat::RGB9E5F, bgfx::TextureFormat::RG11B10F })
             if (IsFormatUsable(format, width, height, false, checkSize))
                return format;
@@ -380,6 +399,8 @@ namespace
 
    bool IsCompressibleSourceFormat(BaseTexture::Format format)
    {
+      if (!s_compressAll && !(s_compactHdr && IsHdr(format)))
+         return false;
       switch (format)
       {
       case BaseTexture::RGB:
@@ -403,6 +424,12 @@ namespace
 size_t CompressedTexture::GetMipSize(unsigned int mip) const
 {
    return static_cast<size_t>(bimg::imageGetSize(nullptr, max(1u, width >> mip), max(1u, height >> mip), 1, false, false, 1, static_cast<bimg::TextureFormat::Enum>(format)));
+}
+
+void TextureCompressor::SetMode(bool compressAll, bool compactHdr)
+{
+   s_compressAll = compressAll;
+   s_compactHdr = compactHdr;
 }
 
 bool TextureCompressor::IsSupported(const BaseTexture& tex)
@@ -541,7 +568,7 @@ static std::shared_ptr<const CompressedTexture> CompressHDR(const BaseTexture& t
          {
             if ((i & 0xFFFF) == 0 && isCompressionDiscarded && isCompressionDiscarded())
                return nullptr;
-            dst[i] = PackRgb9E5(&src[i * 4]);
+            dst[i] = PackRgb9E5(&src[i * 4], static_cast<uint32_t>(i) * 0x9e3779b1u + mip);
          }
          ok = true;
       }
@@ -668,7 +695,7 @@ std::shared_ptr<BaseTexture> TextureCompressor::LoadCacheFile(const std::filesys
    const uint64_t start = SDL_GetTicksNS();
    CacheHeader header;
    std::shared_ptr<const CompressedTexture> compressed = ReadCacheFile(cacheFile, header);
-   if (compressed == nullptr || header.format != static_cast<uint32_t>(SelectFormatFor(static_cast<BaseTexture::Format>(header.srcFormat), header.opaque != 0, header.width, header.height)))
+   if (compressed == nullptr || !IsCompressibleSourceFormat(static_cast<BaseTexture::Format>(header.srcFormat)) || header.format != static_cast<uint32_t>(SelectFormatFor(static_cast<BaseTexture::Format>(header.srcFormat), header.opaque != 0, header.width, header.height)))
       return nullptr;
    m_nLoaded++;
    m_loadUs += (SDL_GetTicksNS() - start) / 1000;
@@ -699,13 +726,15 @@ std::shared_ptr<const CompressedTexture> TextureCompressor::CompressToCache(cons
 
    if (!cacheFile.empty())
    {
-      // The payload is stored deflated to limit disk space (f.e. VPW Jurassic Park goes from 1.89Go to 0.92Go)
+      // The payload is stored deflated to limit disk space (f.e. VPW Jurassic Park goes from 1.89Go to 0.92Go), except for RGB9E5F
+      // which deflates badly: it would take tens of seconds on the first load, and slow the next ones, for a third less disk space
+      const bool stored = result->format == bgfx::TextureFormat::RGB9E5F;
       if (result->data.size() <= std::numeric_limits<mz_ulong>::max())
       {
          const mz_ulong dataSize = static_cast<mz_ulong>(result->data.size());
-         mz_ulong packedSize = compressBound(dataSize);
-         vector<uint8_t> packed(packedSize);
-         if (compress2(packed.data(), &packedSize, result->data.data(), dataSize, MZ_BEST_COMPRESSION) == Z_OK)
+         mz_ulong packedSize = stored ? dataSize : compressBound(dataSize);
+         vector<uint8_t> packed(stored ? 0 : packedSize);
+         if (stored || compress2(packed.data(), &packedSize, result->data.data(), dataSize, MZ_BEST_COMPRESSION) == Z_OK)
          {
             CacheHeader header;
             header.format = static_cast<uint32_t>(result->format);
@@ -722,7 +751,7 @@ std::shared_ptr<const CompressedTexture> TextureCompressor::CompressToCache(cons
             {
                std::ofstream out(tmpFile, std::ios::binary | std::ios::trunc);
                out.write(reinterpret_cast<const char*>(&header), sizeof(header));
-               out.write(reinterpret_cast<const char*>(packed.data()), static_cast<std::streamsize>(packedSize));
+               out.write(reinterpret_cast<const char*>(stored ? result->data.data() : packed.data()), static_cast<std::streamsize>(packedSize));
             }
             std::error_code ec;
             std::filesystem::rename(tmpFile, cacheFile, ec);

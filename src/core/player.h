@@ -219,6 +219,7 @@ private:
       int stereo3D = 0;
       int msaaSamples = 0;
       bool compressTextures = false;
+      bool compactHDRTextures = false;
       bool useNVidiaAPI = false;
       float aaFactor = 1.f;
       string soundDeviceBG, soundDevice, soundDeviceHaptic;

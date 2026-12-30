@@ -2,6 +2,9 @@
 
 #include "core/stdafx.h"
 #include "Renderer.h"
+#ifdef ENABLE_BGFX
+#include "TextureCompressor.h"
+#endif
 
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
@@ -62,7 +65,10 @@ Renderer::Renderer(PinTable* const table, VPX::Window* wnd, VideoSyncMode& syncM
 #if defined(ENABLE_BGFX)
    constexpr int MSAASamples[] = { 1, 4, 6, 8, 16 };
    const int nMSAASamples = MSAASamples[m_table->GetSettings().GetPlayer_MSAASamples()];
-   const bool compressTextures = m_table->GetSettings().GetPlayer_CompressTextures();
+   const bool compactHDRTextures = m_table->GetSettings().GetPlayer_CompactHDRTextures();
+   const bool compressAllTextures = m_table->GetSettings().GetPlayer_CompressTextures();
+   TextureCompressor::SetMode(compressAllTextures, compactHDRTextures);
+   const bool compressTextures = compressAllTextures || compactHDRTextures;
 #elif defined(ENABLE_OPENGL)
    constexpr int MSAASamples[] = { 1, 4, 6, 8, 16 };
    int nMSAASamples = MSAASamples[m_table->GetSettings().GetPlayer_MSAASamples()];

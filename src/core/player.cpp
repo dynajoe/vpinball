@@ -684,6 +684,7 @@ Player::CreationConfig Player::CreationConfig::FromSettings(const Settings &sett
    config.stereo3D = static_cast<int>(settings.GetPlayer_Stereo3D());
    config.msaaSamples = static_cast<int>(settings.GetPlayer_MSAASamples());
    config.compressTextures = settings.GetPlayer_CompressTextures();
+   config.compactHDRTextures = settings.GetPlayer_CompactHDRTextures();
    config.useNVidiaAPI = settings.GetPlayer_UseNVidiaAPI();
    config.aaFactor = Settings::GetPlayer_AAFactor_Property()->GetValid(settings.GetPlayer_AAFactor());
    config.soundDeviceBG = settings.GetPlayer_SoundDeviceBG();
@@ -736,7 +737,7 @@ bool Player::CanSwitchTableInPlace(PinTable *const table, const PlayMode playMod
       PLOGI << "In-place table switch refused: stereo mode mismatch (" << next.stereo3D << " vs " << current.stereo3D << ')';
       return false;
    }
-   if (next.msaaSamples != current.msaaSamples || next.compressTextures != current.compressTextures || next.useNVidiaAPI != current.useNVidiaAPI || next.aaFactor != current.aaFactor)
+   if (next.msaaSamples != current.msaaSamples || next.compressTextures != current.compressTextures || next.compactHDRTextures != current.compactHDRTextures || next.useNVidiaAPI != current.useNVidiaAPI || next.aaFactor != current.aaFactor)
    {
       PLOGI << "In-place table switch refused: device settings mismatch (MSAA " << next.msaaSamples << '/' << current.msaaSamples << ", compression " << next.compressTextures << '/'
             << current.compressTextures << ", NVidia API " << next.useNVidiaAPI << '/' << current.useNVidiaAPI << ", AA factor " << next.aaFactor << '/' << current.aaFactor << ')';
