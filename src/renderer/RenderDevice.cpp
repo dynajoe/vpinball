@@ -825,6 +825,7 @@ static int PerfProbePeriod()
 // steady scene an id means the same pass from one frame to the next (GPU times arrive a
 // few frames late).
 static string g_perfProbeViewNames[256];
+std::atomic<int> g_probeMode { 0 }; // 0 = original light layers, 9 = combined ones; VPX_PROBE_CYCLE lists the modes to go through
 void PerfProbeNameView(uint16_t viewId, const string& passName, const string& rtName)
 {
    if (PerfProbePeriod() > 0 && viewId < 256)
@@ -884,6 +885,13 @@ static void PerfProbeOnFrame(const bgfx::Stats* const stats)
    fprintf(stderr, "PERFPROBE: frames %llu in %.2fs (%.2f fps) | gpuFrame %.3f ms | bgfxSubmit %.3f ms | waitSubmit %.3f ms waitRender %.3f ms | draws %.0f blits %.0f views %.0f\n",
       static_cast<unsigned long long>(frames), secs, f / secs, gpuFrame / f, cpuSubmit / f, waitSubmit / f, waitRender / f, static_cast<double>(numDraw) / f,
       static_cast<double>(numBlit) / f, static_cast<double>(numViews) / f);
+   fprintf(stderr, "PERFPROBE: mode %d\n", g_probeMode.load());
+   if (static const char* const cycle = getenv("VPX_PROBE_CYCLE"); cycle != nullptr)
+   {
+      static size_t pos = 0;
+      pos = (pos + 1) % strlen(cycle);
+      g_probeMode = cycle[pos] - '0';
+   }
    fprintf(stderr, "PERFPROBE: latency total %.3f | sim %.3f rsubmit %.3f present %.3f queue %.3f lgpu %.3f ms | vram %lld MB\n", lat[0] / f, lat[1] / f, lat[2] / f, lat[3] / f, lat[4] / f, lat[5] / f,
       static_cast<long long>(stats->gpuMemoryUsed / 1000000));
    for (double& l : lat)

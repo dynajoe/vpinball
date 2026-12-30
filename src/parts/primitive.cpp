@@ -1,6 +1,8 @@
 // license:GPLv3+
 
-#include "core/stdafx.h" 
+#include "core/stdafx.h"
+#include <unordered_set>
+#include <fstream> 
 #include "primitive.h"
 
 #include "core/VPApp.h"
@@ -894,12 +896,33 @@ void Primitive::RenderRelease()
    m_renderer = nullptr;
 }
 
+// PROBE: a test table holds the original light layers and the combined ones (named GIM_). VPX_PROBE_MERGED=<file> lists the originals
+// that the combined ones replace: only one of the two sets is drawn, depending on the mode
+extern std::atomic<int> g_probeMode;
+static bool ProbeSkipLayer(const string& name)
+{
+   static const auto merged = []
+   {
+      std::unordered_set<string> names;
+      if (const char* const path = getenv("VPX_PROBE_MERGED"); path != nullptr)
+      {
+         std::ifstream f(path);
+         for (string s; std::getline(f, s);)
+            names.insert(s);
+      }
+      return names;
+   }();
+   if (merged.empty())
+      return false;
+   return g_probeMode == 9 ? merged.contains(name) : name.starts_with("GIM_");
+}
+
 void Primitive::Render(const unsigned int renderMask)
 {
    assert(m_renderer != nullptr);
    assert(!m_desktopBackdrop);
 
-   if (!m_d.m_visible || m_skipRendering)
+   if (!m_d.m_visible || m_skipRendering || (m_d.m_addBlend && ProbeSkipLayer(GetName())))
       return;
 
    const bool isStaticOnly = renderMask & Renderer::STATIC_ONLY;
