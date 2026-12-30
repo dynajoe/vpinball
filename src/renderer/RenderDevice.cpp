@@ -192,11 +192,16 @@ void RenderDevice::tBGFXCallback::SavePipelineCache()
       PLOGI << "Pipeline cache: " << m_pipelineCache.size() << " pipelines saved (" << (data.size() >> 10) << "KB)";
 }
 
+static ankerl::unordered_dense::map<uint64_t, uint64_t> s_probePipe;
 uint32_t RenderDevice::tBGFXCallback::cacheReadSize(uint64_t _id)
 {
    if (bgfx::getRendererType() != bgfx::RendererType::Vulkan)
       return 0;
    const std::lock_guard lock(m_pipelineCacheMutex);
+   s_probePipe[_id] = SDL_GetTicksNS();
+   static const bool probeOff = getenv("VPX_PROBE_NOPIPECACHE") != nullptr;
+   if (probeOff)
+      return 0;
    if (!m_pipelineCacheLoaded)
       LoadPipelineCache();
    const auto it = m_pipelineCache.find(_id);
@@ -220,6 +225,11 @@ void RenderDevice::tBGFXCallback::cacheWrite(uint64_t _id, const void* _data, ui
       return;
    const std::lock_guard lock(m_pipelineCacheMutex);
    vector<uint8_t>& pipeline = m_pipelineCache[_id];
+   {
+      const double ms = s_probePipe.contains(_id) ? static_cast<double>(SDL_GetTicksNS() - s_probePipe[_id]) * 1e-6 : -1.;
+      ProbeEvents::Add(std::format("pipeline {:x} {} {:.1f}ms {}KB", _id, pipeline.empty() ? "new" : "saved", ms, _size >> 10));
+      fprintf(stderr, "PIPELINE: %llx %s %.1f ms %u bytes\n", static_cast<unsigned long long>(_id), pipeline.empty() ? "new" : "saved", ms, _size);
+   }
    if (pipeline.size() == _size && memcmp(pipeline.data(), _data, _size) == 0)
       return;
    pipeline.assign(static_cast<const uint8_t*>(_data), static_cast<const uint8_t*>(_data) + _size);
