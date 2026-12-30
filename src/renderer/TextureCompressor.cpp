@@ -188,7 +188,7 @@ namespace
    }
 
    // Note: A float denormal channel (only from float images) next to a larger one makes the scaling multiply slow on x86 without DAZ (see utils/denormals.h), so the texture loading and render threads set it
-   uint32_t PackRgb9E5(const float* const rgb)
+   uint32_t PackRgb9E5(const float* const rgb, const bool dither, uint32_t seed)
    {
       constexpr float maxValue = 65408.f;
       const float r = clamp(rgb[0], 0.f, maxValue);
@@ -203,6 +203,16 @@ namespace
       {
          invScale *= 0.5f;
          exponent++;
+      }
+      if (dither) // PROBE: round up with a probability of the fraction, so a flat area keeps its average instead of a visible step
+      {
+         const auto pack = [&](const float v)
+         {
+            seed ^= seed >> 16; seed *= 0x7feb352du; seed ^= seed >> 15; seed *= 0x846ca68bu; seed ^= seed >> 16; seed += 0x9e3779b9u;
+            return min(511u, static_cast<uint32_t>(v * invScale + static_cast<float>(seed >> 8) * (1.f / 16777216.f)));
+         };
+         const uint32_t rd = pack(r), gd = pack(g), bd = pack(b);
+         return rd | (gd << 9) | (bd << 18) | (static_cast<uint32_t>(exponent) << 27);
       }
       const uint32_t rm = static_cast<uint32_t>(r * invScale + 0.5f);
       const uint32_t gm = static_cast<uint32_t>(g * invScale + 0.5f);
@@ -498,6 +508,8 @@ static std::shared_ptr<const CompressedTexture> CompressRGB16FToBC6H(const BaseT
    return result;
 }
 
+thread_local bool g_probeDither = false; // PROBE
+
 static std::shared_ptr<const CompressedTexture> CompressHDR(const BaseTexture& tex, bgfx::TextureFormat::Enum format, const std::function<bool()>& isCompressionDiscarded)
 {
    if (tex.m_format == BaseTexture::RGB_FP16 && format == bgfx::TextureFormat::BC6HU)
@@ -547,7 +559,7 @@ static std::shared_ptr<const CompressedTexture> CompressHDR(const BaseTexture& t
          {
             if ((i & 0xFFFF) == 0 && isCompressionDiscarded && isCompressionDiscarded())
                return nullptr;
-            dst[i] = PackRgb9E5(&src[i * 4]);
+            dst[i] = PackRgb9E5(&src[i * 4], g_probeDither, static_cast<uint32_t>(i) * 0x9e3779b1u + mip);
          }
          ok = true;
       }

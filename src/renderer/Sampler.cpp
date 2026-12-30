@@ -327,6 +327,7 @@ void Sampler::ReleaseCoreTexture()
 }
 
 extern std::atomic<int> g_probeMode; // PROBE
+extern thread_local bool g_probeDither; // PROBE
 
 bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
 {
@@ -578,7 +579,9 @@ void Sampler::UpdateTexture(std::shared_ptr<const BaseTexture> surf, const bool 
    if (probeDual && !m_dynamic && m_width >= 1024 && surf->datac() != nullptr && (surf->m_format == BaseTexture::RGB_FP16 || surf->m_format == BaseTexture::RGB_FP32))
    {
       auto hdr9 = std::async(std::launch::async, [&]() { return TextureCompressor::Compress(*surf, bgfx::TextureFormat::RGB9E5F); });
-      auto bc6 = TextureCompressor::Compress(*surf, bgfx::TextureFormat::BC6HU);
+      g_probeDither = true;
+      auto bc6 = TextureCompressor::Compress(*surf, bgfx::TextureFormat::RGB9E5F); // PROBE: mode 5 is now the dithered RGB9E5F
+      g_probeDither = false;
       const std::lock_guard lock(m_textureUpdateMutex);
       m_probeAlt[0] = hdr9.get();
       m_probeAlt[1] = bc6;
