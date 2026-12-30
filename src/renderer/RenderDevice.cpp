@@ -105,6 +105,127 @@ void RenderDevice::tBGFXCallback::fatal(const char* _filePath, uint16_t _line, b
       abort();
 }
 
+static constexpr uint64_t PIPELINE_CACHE_MAGIC = 0x3130435049505856ULL; // 'VXPIPC01'
+static constexpr size_t MAX_PIPELINE_CACHE_SIZE = 256u << 20;
+
+std::filesystem::path RenderDevice::tBGFXCallback::GetPipelineCachePath()
+{
+   return g_app->m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Preferences) / "pipelines-vulkan.cache"s;
+}
+
+uint64_t RenderDevice::tBGFXCallback::HashPipelineCache(const vector<uint8_t>& data) { return mz_crc32(mz_crc32(0, nullptr, 0), data.data(), data.size()); }
+
+// File: magic, hash of the payload, then for each pipeline its id (64 bits), its size (32 bits) and its data
+void RenderDevice::tBGFXCallback::LoadPipelineCache()
+{
+   m_pipelineCacheLoaded = true;
+   std::ifstream file(GetPipelineCachePath(), std::ios::binary | std::ios::ate);
+   if (!file)
+      return;
+   const std::streamoff fileSize = file.tellg();
+   uint64_t header[2];
+   if (fileSize < static_cast<std::streamoff>(sizeof(header)) || static_cast<size_t>(fileSize) > MAX_PIPELINE_CACHE_SIZE + sizeof(header))
+      return;
+   file.seekg(0);
+   vector<uint8_t> data(static_cast<size_t>(fileSize) - sizeof(header));
+   file.read(reinterpret_cast<char*>(header), sizeof(header));
+   file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
+   if (!file || header[0] != PIPELINE_CACHE_MAGIC || header[1] != HashPipelineCache(data))
+   {
+      PLOGW << "Pipeline cache is damaged or from another version, starting a new one";
+      return;
+   }
+   for (size_t pos = 0; pos + sizeof(uint64_t) + sizeof(uint32_t) <= data.size();)
+   {
+      uint64_t id;
+      uint32_t size;
+      memcpy(&id, data.data() + pos, sizeof(id));
+      memcpy(&size, data.data() + pos + sizeof(id), sizeof(size));
+      pos += sizeof(id) + sizeof(size);
+      if (size > data.size() - pos)
+         break;
+      m_pipelineCache[id].assign(data.begin() + static_cast<std::ptrdiff_t>(pos), data.begin() + static_cast<std::ptrdiff_t>(pos + size));
+      pos += size;
+   }
+   PLOGI << "Pipeline cache: " << m_pipelineCache.size() << " pipelines loaded (" << (data.size() >> 10) << "KB)";
+}
+
+void RenderDevice::tBGFXCallback::SavePipelineCache()
+{
+   const std::lock_guard lock(m_pipelineCacheMutex);
+   if (!m_pipelineCacheDirty)
+      return;
+   m_pipelineCacheDirty = false;
+   vector<uint8_t> data;
+   for (const auto& [id, pipeline] : m_pipelineCache)
+   {
+      const uint32_t size = static_cast<uint32_t>(pipeline.size());
+      if (data.size() + sizeof(id) + sizeof(size) + size > MAX_PIPELINE_CACHE_SIZE)
+         break;
+      const size_t pos = data.size();
+      data.resize(pos + sizeof(id) + sizeof(size) + size);
+      memcpy(data.data() + pos, &id, sizeof(id));
+      memcpy(data.data() + pos + sizeof(id), &size, sizeof(size));
+      memcpy(data.data() + pos + sizeof(id) + sizeof(size), pipeline.data(), size);
+   }
+   const uint64_t header[2] = { PIPELINE_CACHE_MAGIC, HashPipelineCache(data) };
+   const std::filesystem::path path = GetPipelineCachePath();
+   std::filesystem::path tmpPath = path;
+   tmpPath += ".tmp";
+   std::error_code ec;
+   {
+      std::ofstream file(tmpPath, std::ios::binary | std::ios::trunc);
+      file.write(reinterpret_cast<const char*>(header), sizeof(header));
+      file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+      file.close();
+      if (!file)
+      {
+         PLOGE << "Failed to write the pipeline cache " << tmpPath;
+         std::filesystem::remove(tmpPath, ec);
+         return;
+      }
+   }
+   std::filesystem::rename(tmpPath, path, ec); // Replaced at once, so an interrupted write never leaves a partial file
+   if (ec)
+      PLOGE << "Failed to replace the pipeline cache " << path << ": " << ec.message();
+   else
+      PLOGI << "Pipeline cache: " << m_pipelineCache.size() << " pipelines saved (" << (data.size() >> 10) << "KB)";
+}
+
+uint32_t RenderDevice::tBGFXCallback::cacheReadSize(uint64_t _id)
+{
+   if (bgfx::getRendererType() != bgfx::RendererType::Vulkan)
+      return 0;
+   const std::lock_guard lock(m_pipelineCacheMutex);
+   if (!m_pipelineCacheLoaded)
+      LoadPipelineCache();
+   const auto it = m_pipelineCache.find(_id);
+   return it != m_pipelineCache.end() ? static_cast<uint32_t>(it->second.size()) : 0;
+}
+
+bool RenderDevice::tBGFXCallback::cacheRead(uint64_t _id, void* _data, uint32_t _size)
+{
+   const std::lock_guard lock(m_pipelineCacheMutex);
+   const auto it = m_pipelineCache.find(_id);
+   if (it == m_pipelineCache.end() || it->second.size() != _size)
+      return false;
+   memcpy(_data, it->second.data(), _size);
+   return true;
+}
+
+// Called for each pipeline created, also for the ones created from the cache
+void RenderDevice::tBGFXCallback::cacheWrite(uint64_t _id, const void* _data, uint32_t _size)
+{
+   if (bgfx::getRendererType() != bgfx::RendererType::Vulkan)
+      return;
+   const std::lock_guard lock(m_pipelineCacheMutex);
+   vector<uint8_t>& pipeline = m_pipelineCache[_id];
+   if (pipeline.size() == _size && memcmp(pipeline.data(), _data, _size) == 0)
+      return;
+   pipeline.assign(static_cast<const uint8_t*>(_data), static_cast<const uint8_t*>(_data) + _size);
+   m_pipelineCacheDirty = true;
+}
+
 void RenderDevice::tBGFXCallback::traceVargs(const char* _filePath, uint16_t _line, const char* _format, va_list _argList)
 {
 #if LOG_BGFX
@@ -1159,6 +1280,7 @@ void RenderDevice::RenderThread(RenderDevice* rd, bgfx::Init init)
    // Wait until main thread has released all native resources
    rd->m_rendererInitialized.acquire();
    bgfx::shutdown();
+   rd->m_bgfxCallback.SavePipelineCache();
    rd->m_renderDeviceAlive = true;
 }
 

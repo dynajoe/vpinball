@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "unordered_dense.h"
 #include "typedefs3D.h"
 
 #include "parts/Material.h"
@@ -506,15 +507,27 @@ private:
       void profilerBegin(const char* /*_name*/, uint32_t /*_abgr*/, const char* /*_filePath*/, uint16_t /*_line*/) override { }
       void profilerBeginLiteral(const char* /*_name*/, uint32_t /*_abgr*/, const char* /*_filePath*/, uint16_t /*_line*/) override { }
       void profilerEnd() override { }
-      uint32_t cacheReadSize(uint64_t /*_id*/) override { return 0; }
-      bool cacheRead(uint64_t /*_id*/, void* /*_data*/, uint32_t /*_size*/) override { return false; }
-      void cacheWrite(uint64_t /*_id*/, const void* /*_data*/, uint32_t /*_size*/) override { }
+      uint32_t cacheReadSize(uint64_t _id) override;
+      bool cacheRead(uint64_t _id, void* _data, uint32_t _size) override;
+      void cacheWrite(uint64_t _id, const void* _data, uint32_t _size) override;
+      void SavePipelineCache();
       void screenShot(const char* _filePath, uint32_t _width, uint32_t _height, uint32_t _pitch, bgfx::TextureFormat::Enum _format, const void* _data, uint32_t _size, bool _yflip) override;
       void captureBegin(uint32_t /*_width*/, uint32_t /*_height*/, uint32_t /*_pitch*/, bgfx::TextureFormat::Enum /*_format*/, bool /*_yflip*/) override { }
       void captureEnd() override { }
       void captureFrame(const void* /*_data*/, uint32_t /*_size*/) override { }
 
    private:
+      // Pipelines compiled by the driver, kept from one run to the next. Otherwise each of them is compiled again on its first use, which
+      // may happen in the middle of a game (a light or an effect showing for the first time) and makes that frame late.
+      // Vulkan only. Data from another GPU or driver version is recognized and ignored by the driver, then replaced.
+      void LoadPipelineCache();
+      static std::filesystem::path GetPipelineCachePath();
+      static uint64_t HashPipelineCache(const vector<uint8_t>& data);
+      std::mutex m_pipelineCacheMutex;
+      ankerl::unordered_dense::map<uint64_t, vector<uint8_t>> m_pipelineCache;
+      bool m_pipelineCacheLoaded = false;
+      bool m_pipelineCacheDirty = false;
+
       RenderDevice& m_rd;
    } m_bgfxCallback;
    bool m_defaultBackendRequested = false; // Created with the 'Default' backend setting (see GetDefaultBackendInUse)
