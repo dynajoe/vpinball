@@ -156,6 +156,7 @@ if [ "${BGFX_EXPECTED_SHA}" != "${BGFX_FOUND_SHA}" ]; then
    cd bgfx.cmake
    rm -rf bgfx
    mv ../bgfx-${BGFX_PATCH_SHA} bgfx
+   patch -d bgfx -p1 < "$(git -C /src rev-parse --show-toplevel 2>/dev/null || echo /src)/platforms/linux-x64/bgfx-probe.patch" # PROBE
    cmake -S. \
       -DBGFX_LIBRARY_TYPE=SHARED \
       -DBGFX_BUILD_TOOLS=OFF \
