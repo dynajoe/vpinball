@@ -39,6 +39,7 @@ private:
    bool RenderScoreView(VPXRenderContext2D* context, class B2SServer* server);
    void RenderDisplays(VPXRenderContext2D* ctx, B2SServer* server, int target, VPXTexture backImage);
    void RenderBulbs(VPXRenderContext2D* ctx, const B2SServer* server, const vector<std::unique_ptr<B2SBulb>>& bulbs, float elapsed, B2SDualMode dualMode);
+   void PreloadBulbImages(VPXRenderContext2D* ctx);
    void RenderScores(VPXRenderContext2D* ctx, B2SServer* server, const B2SScores& scores, float elapsed);
    void RenderLegacyScoreDisplay(VPXRenderContext2D* ctx, B2SServer* server, const B2SScore& reel, bool dream7, const std::vector<SegElementType>& segTypes,
       const ankerl::unordered_dense::map<int, string>& playerScoreText, ankerl::unordered_dense::map<int, size_t>& playerScoreOffset);
@@ -77,6 +78,9 @@ private:
       vector<std::unique_ptr<seg::LEDBox>> boxes;
    };
    std::map<const B2SScore*, LegacySegDisplay> m_legacySegDisplays;
+
+   size_t m_nextPreload = 0; // Next backglass bulb whose images are to be preloaded
+   size_t m_preloadedBytes = 0;
 
    bool m_showGrill = false;
    float m_b2sWidth = 0.f;
