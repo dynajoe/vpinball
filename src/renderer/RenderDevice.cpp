@@ -2,6 +2,8 @@
 
 #include "core/stdafx.h"
 #include "ProbeEvents.h"
+#include <sys/resource.h>
+#include <time.h>
 #include "renderer/Renderer.h"
 
 #include "math/matrix.h"
@@ -1527,12 +1529,31 @@ void RenderDevice::BGFXDesktopRenderLoop(const bgfx::Init& init)
          BEGIN_SPAN(tagSpan, "BGFX->GPU")
          lastSubmitTimestamp = now;
          g_pplayer->m_renderProfiler->EnterProfileSection(FrameProfiler::PROFILE_RENDER_FLIP);
+         const auto probeCpu = [](clockid_t c) { timespec ts; clock_gettime(c, &ts); return static_cast<double>(ts.tv_sec) * 1000. + static_cast<double>(ts.tv_nsec) * 1e-6; };
          const uint64_t probeFlip = SDL_GetTicksNS();
+         const double probeThreadCpu = probeCpu(CLOCK_THREAD_CPUTIME_ID), probeProcCpu = probeCpu(CLOCK_PROCESS_CPUTIME_ID);
+         rusage probeUse; getrusage(RUSAGE_THREAD, &probeUse);
          Flip();
          {
             const uint64_t t = SDL_GetTicksNS();
             static uint64_t last = t;
             const bgfx::Stats* const st = bgfx::getStats();
+            {
+               static int follow = 0; // the late frame and the next 3, as the figures of BGFX may be those of an earlier frame
+               if (t - last > 25000000ull)
+                  follow = 4;
+               if (follow > 0)
+               {
+                  follow--;
+                  rusage u; getrusage(RUSAGE_THREAD, &u);
+                  const double f = 1000. / static_cast<double>(st->cpuTimerFreq);
+                  fprintf(stderr, "LATEWHY: frame %.1f flip %.1f | in flip: this thread %.1f ms cpu, whole process %.1f ms cpu, waits %ld preempted %ld majfault %ld | bgfx cpu %.1f waitSubmit %.1f waitRender %.1f gpu %.1f | draws %u programs %u textures %u vram %lld\n",
+                     static_cast<double>(t - last) * 1e-6, static_cast<double>(t - probeFlip) * 1e-6, probeCpu(CLOCK_THREAD_CPUTIME_ID) - probeThreadCpu, probeCpu(CLOCK_PROCESS_CPUTIME_ID) - probeProcCpu,
+                     u.ru_nvcsw - probeUse.ru_nvcsw, u.ru_nivcsw - probeUse.ru_nivcsw, u.ru_majflt - probeUse.ru_majflt, static_cast<double>(st->cpuTimeEnd - st->cpuTimeBegin) * f,
+                     static_cast<double>(st->waitSubmit) * f, static_cast<double>(st->waitRender) * f, static_cast<double>(st->gpuTimeEnd - st->gpuTimeBegin) * 1000. / static_cast<double>(st->gpuTimerFreq),
+                     st->numDraw, static_cast<unsigned>(st->numPrograms), static_cast<unsigned>(st->numTextures), static_cast<long long>(st->gpuMemoryUsed >> 20));
+               }
+            }
             ProbeEvents::EndFrame(static_cast<double>(t - last) * 1e-6, static_cast<double>(t - probeFlip) * 1e-6,
                static_cast<double>(st->cpuTimeEnd - st->cpuTimeBegin) * 1000. / static_cast<double>(st->cpuTimerFreq), 13.);
             last = t;
