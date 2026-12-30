@@ -254,11 +254,11 @@ bool RenderPass::Execute(const bool log)
    {
       m_rt->Activate();
       #if defined(ENABLE_BGFX)
-      if (m_partialResolve && (g_probeMode == 2 || g_probeMode == 3) && !m_rt->IsBackBuffer())
+      if (m_partialResolve && (g_probeMode == 2 || g_probeMode == 3 || g_probeMode == 6) && !m_rt->IsBackBuffer())
       {
          // See platforms/patches/bgfx-partial-resolve.patch
          RenderDevice* const rd = m_rt->GetRenderDevice();
-         rd->m_activeViewClearFlags = static_cast<uint16_t>(rd->m_activeViewClearFlags | (g_probeMode == 3 ? 0xC000 : 0x8000));
+         rd->m_activeViewClearFlags = static_cast<uint16_t>(rd->m_activeViewClearFlags | (g_probeMode != 2 ? 0xC000 : 0x8000));
          bgfx::setViewClear(rd->m_activeViewId, rd->m_activeViewClearFlags, rd->m_activeViewClearColor);
       }
       PerfProbeNameView(m_rt->GetRenderDevice()->m_activeViewId, m_name, m_rt->m_name);

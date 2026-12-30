@@ -1065,10 +1065,8 @@ void Primitive::Render(const unsigned int renderMask)
       m_renderer->m_renderDevice->SetRenderState(RenderState::ZWRITEENABLE, RenderState::RS_FALSE);
       const vec4 color = convertColor(m_d.m_color, alpha * (float)(1.0 / 100.0));
       m_renderer->m_renderDevice->m_basicShader->SetVector(ShaderUniform::staticColor_Alpha, color.x * color.w, color.y * color.w, color.z * color.w, color.w);
-      m_renderer->m_renderDevice->m_basicShader->SetTechnique(lightmap && !(g_probeMode >= 4 && g_probeMode <= 6) ? (img ? ShaderTechnique::unshaded_with_texture_shadow : ShaderTechnique::unshaded_without_texture_shadow)
-                                                 : (img && g_probeMode != 5 && g_probeMode != 6 ? ShaderTechnique::unshaded_with_texture : ShaderTechnique::unshaded_without_texture));
-      if (g_probeMode == 6)
-         m_renderer->m_renderDevice->SetRenderState(RenderState::COLORWRITEENABLE, RenderState::RGBMASK_NONE);
+      m_renderer->m_renderDevice->m_basicShader->SetTechnique(lightmap ? (img ? ShaderTechnique::unshaded_with_texture_shadow : ShaderTechnique::unshaded_without_texture_shadow)
+                                                 : (img ? ShaderTechnique::unshaded_with_texture : ShaderTechnique::unshaded_without_texture));
       m_renderer->m_renderDevice->DrawMesh(m_renderer->m_renderDevice->m_basicShader, true, m_d.m_vPosition, m_d.m_depthBias, m_meshBuffer, RenderDevice::TRIANGLELIST, 0, m_groupdRendering ? m_numGroupIndices : (uint32_t)m_mesh.NumIndices());
    }
    else

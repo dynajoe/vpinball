@@ -103,6 +103,8 @@ private:
    std::shared_ptr<const struct CompressedTexture> m_compressed;
    bool m_compressedUploadPending = false;
    bool m_usePrecompressed = false;
+   std::shared_ptr<const struct CompressedTexture> m_probeAlt[2]; // PROBE: RGB9E5F and BC6H variants
+   bgfx::TextureHandle m_probeAltTex[2] = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
 #elif defined(ENABLE_OPENGL)
    GLenum m_texTarget = 0;
    GLuint m_texture = 0;

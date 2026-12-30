@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "core/stdafx.h"
+#include <future> // PROBE
 #include "Sampler.h"
 #include "RenderDevice.h"
 
@@ -325,11 +326,26 @@ void Sampler::ReleaseCoreTexture()
    m_mipsTexture = BGFX_INVALID_HANDLE;
 }
 
+extern std::atomic<int> g_probeMode; // PROBE
+
 bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
 {
    // If this is an external render target texture, just return it (no update or mipmap generation allowed)
    if (!m_ownTexture)
       return m_nomipsTexture;
+
+   // PROBE: modes 4 and 6 use the RGB9E5F variant, mode 5 the BC6H one
+   for (int i = 0; i < 2; i++)
+      if (m_probeAlt[i])
+      {
+         const std::lock_guard lock(m_textureUpdateMutex);
+         const bgfx::Memory* mem = bgfx::makeRef(m_probeAlt[i]->data.data(), static_cast<uint32_t>(m_probeAlt[i]->data.size()),
+            [](void*, void* userData) { delete static_cast<std::shared_ptr<const CompressedTexture>*>(userData); }, new std::shared_ptr<const CompressedTexture>(m_probeAlt[i]));
+         m_probeAltTex[i] = bgfx::createTexture2D(m_width, m_height, true, 1, m_probeAlt[i]->format, BGFX_TEXTURE_NONE, mem);
+         m_probeAlt[i] = nullptr;
+      }
+   if (const int mode = g_probeMode; withMipmaps && mode >= 4 && mode <= 6 && !m_pendingMipMapGen && !m_textureUpdate && bgfx::isValid(m_probeAltTex[mode == 5 ? 1 : 0]))
+      return m_probeAltTex[mode == 5 ? 1 : 0];
 
    if (m_usePrecompressed)
    {
@@ -557,6 +573,18 @@ void Sampler::UpdateTexture(std::shared_ptr<const BaseTexture> surf, const bool 
       return;
    }
    m_rd->m_curTextureUpdates++;
+#ifdef ENABLE_BGFX
+   static const bool probeDual = getenv("VPX_PROBE_HDRDUAL") != nullptr; // PROBE
+   if (probeDual && !m_dynamic && m_width >= 1024 && surf->datac() != nullptr && (surf->m_format == BaseTexture::RGB_FP16 || surf->m_format == BaseTexture::RGB_FP32))
+   {
+      auto hdr9 = std::async(std::launch::async, [&]() { return TextureCompressor::Compress(*surf, bgfx::TextureFormat::RGB9E5F); });
+      auto bc6 = TextureCompressor::Compress(*surf, bgfx::TextureFormat::BC6HU);
+      const std::lock_guard lock(m_textureUpdateMutex);
+      m_probeAlt[0] = hdr9.get();
+      m_probeAlt[1] = bc6;
+      PLOGI << "PROBE: variants of '" << m_name << "' " << m_width << 'x' << m_height << ' ' << (m_probeAlt[0] != nullptr) << (m_probeAlt[1] != nullptr);
+   }
+#endif
 
 #if defined(ENABLE_BGFX)
    const std::lock_guard lock(m_textureUpdateMutex);
